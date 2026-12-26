@@ -1,0 +1,89 @@
+namespace vellum
+
+// Native tests for the ui.SharedDocument-backed multiline editor document:
+// rendering through v.editor, committing edits via Scene.edit_document, undo /
+// redo parity with the mirror, whole-buffer set_text, and [[ link completion
+// driven by the pane's caret with suggestions ranked by editor.link_suggestions.
+
+priv fn ed_draw(d: EditorDoc, mut v: ui.View<u64>) {
+    v.editor("body", "Note body", d.book, d.pane)
+}
+
+priv fn ed_on(mut _d: EditorDoc, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    cmds
+}
+
+@tag("native") test "editor doc renders through v.editor and mirrors inserted text" {
+    let .Some(d) = EditorDoc.open(ui.key("doc"), "# Title\nhello\n".clone()) else { assert false; return }
+    assert d.text() == "# Title\nhello\n"
+    assert d.rev() == 0u64
+    assert d.len() == 14u64
+    assert d.selection().caret == 0u64
+    let w = ui.Scene.open_in<u64>(1u64, 16u64, 360.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, ed_draw)
+    assert sh.core.fb.quads.len() > 0u64
+    w.input_with(mut d, .Focus(ui.key("body")), ed_draw, ed_on)
+    let delta = EditorDoc.insert(mut w, mut d, 14u64, "\nmore".clone())
+    assert delta is .Some(_)
+    assert d.text() == "# Title\nhello\n\nmore"
+    assert d.rev() == 1u64
+    assert d.selection().caret == 19u64
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, ed_draw)
+    assert sh.core.fb.quads.len() > 0u64
+}
+
+@tag("native") test "editor doc edits mirror undo and redo in lockstep" {
+    let .Some(d) = EditorDoc.open(ui.key("doc_u"), "hello world".clone()) else { assert false; return }
+    let w = ui.Scene.open_in<u64>(1u64, 16u64, 360.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, ed_draw)
+    w.input_with(mut d, .Focus(ui.key("body")), ed_draw, ed_on)
+    assert EditorDoc.replace(mut w, mut d, 6u64, 11u64, "vellum".clone()) is .Some(_)
+    assert d.text() == "hello vellum"
+    assert d.rev() == 1u64
+    let u = EditorDoc.undo(mut w, mut d)
+    assert u is .Some(_)
+    assert d.text() == "hello world"
+    assert d.rev() == 2u64
+    assert EditorDoc.undo(mut w, mut d) is .None
+    assert d.text() == "hello world"
+    let r = EditorDoc.redo(mut w, mut d)
+    assert r is .Some(_)
+    assert d.text() == "hello vellum"
+    assert d.rev() == 3u64
+    assert EditorDoc.redo(mut w, mut d) is .None
+    // set_text swaps the whole buffer only when it differs
+    assert EditorDoc.set_text(mut w, mut d, "Other note\n".clone())
+    assert d.text() == "Other note\n"
+    assert !EditorDoc.set_text(mut w, mut d, "Other note\n".clone())
+    assert EditorDoc.undo(mut w, mut d) is .Some(_)
+    assert d.text() == "hello vellum"
+}
+
+@tag("native") test "editor doc completes wikilinks at the pane caret with ranked suggestions" {
+    let .Some(d) = EditorDoc.open(ui.key("doc_l"), "See [[kic".clone()) else { assert false; return }
+    let w = ui.Scene.open_in<u64>(1u64, 16u64, 360.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, ed_draw)
+    w.input_with(mut d, .Focus(ui.key("body")), ed_draw, ed_on)
+    assert d.book.position(d.pane, d.rev(), ui.doc.Selection { anchor: 9u64, caret: 9u64 }, 0.0)
+    let keys = ["Projects/Kickoff", "Reading", "Inbox"]
+    let sug = d.completions(keys, 10u64)?
+    assert sug.len() == 1u64 && sug[0u64].key == "Projects/Kickoff"
+    let done = EditorDoc.complete_link(mut w, mut d, "Projects/Kickoff".clone())
+    assert done is .Some(_)
+    assert d.text() == "See [[Projects/Kickoff]]"
+    assert d.selection().caret == 24u64
+    assert d.selection().anchor == 24u64
+    assert d.completions(keys, 10u64)?.len() == 0u64
+    // no open link at the caret -> completion is a no-op
+    assert EditorDoc.complete_link(mut w, mut d, "Reading".clone()) is .None
+    assert d.text() == "See [[Projects/Kickoff]]"
+    // undo restores the typed fragment
+    assert EditorDoc.undo(mut w, mut d) is .Some(_)
+    assert d.text() == "See [[kic"
+}

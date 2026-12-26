@@ -114,6 +114,41 @@ test "line edit replaces one line and marks dirty" {
     }
 }
 
+test "picker messages toggle palette browser state" {
+    let s = AppState {}
+    apply(mut s, .OpenPicker)
+    assert s.picker_open
+    apply(mut s, .ClosePicker)
+    assert !s.picker_open
+}
+
+test "line edit arms the autosave debounce and save flushes it" {
+    let s = open_state("v", "demo", app_docs())?
+    assert !s.autosave.dirty
+    apply(mut s, .LineChanged(1u64, "Edited".clone()))
+    assert s.autosave.dirty && s.autosave.due_at == 600u64
+    apply(mut s, .Save)
+    assert !s.autosave.dirty && s.autosave.saves == 1u64
+}
+
+@tag("native") test "folder browser walks a folder tree and opens the chosen vault" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("parent/ChildVault/Notes")?
+        write_note("parent/ChildVault", "Notes/Hello", "child body")?
+        let s = load_state("parent".clone())
+        s.picker = Picker.open("parent".clone())
+        assert s.picker.entries.len() == 1u64 && s.picker.entries[0u64].name == "ChildVault"
+        s.picker.enter(0u64)
+        assert !s.picker.cwd.is_empty()
+        open_vault_now(mut s, s.picker.cwd.clone())
+        assert s.notes.len() == 1u64
+        assert s.selected_key() == "Notes/Hello"
+        assert s.body == "child body"
+        s.picker = Picker.open("".clone())
+        assert s.picker.cwd.is_empty()
+    }
+}
+
 @tag("native") test "app shell draws a real vault headlessly in dark and light" {
     let s = open_state("v", "demo", app_docs())?
     let w = ui.Scene.open<Msg>(16, 1100.0, 720.0)
@@ -127,6 +162,8 @@ test "line edit replaces one line and marks dirty" {
     let sh2 = ui.Window.headless(.Light)
     apply(mut s2, .ToggleSplit)
     apply(mut s2, .TogglePalette)
+    apply(mut s2, .OpenPicker)
+    s2.picker = Picker { cwd: "C:\\vault".clone(), entries: [PickerEntry { name: "Notes".clone(), path: "C:\\vault\\Notes".clone() }], status: "".clone() }
     let _ = w2.step_with(s2, mut sh2, ui.OutlineText {}, draw)
     assert sh2.core.fb.quads.len() > 0u64
 }

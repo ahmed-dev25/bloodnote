@@ -1,0 +1,61 @@
+namespace vellum
+
+// Tests for the autosave debounce model: one save per quiet period, edit
+// bursts coalesce to the last edit, flush saves immediately, and the timing
+// invariant holds over randomized edit timestamps (pkg/verify).
+
+test "autosave fires once the quiet period elapses" {
+    let a = Autosave { debounce_ms: 600u64 }
+    assert !a.dirty && a.pending(0u64) == 0u64
+    a.note_edit(1000u64)
+    assert a.dirty && a.due_at == 1600u64
+    assert a.pending(1200u64) == 400u64
+    assert a.settling(1599u64)
+    assert !a.tick(1599u64)
+    assert a.tick(1600u64)
+    assert !a.dirty && a.saves == 1u64
+    assert a.pending(1700u64) == 0u64
+    assert !a.tick(5000u64) && a.saves == 1u64
+}
+
+test "autosave coalesces a burst and flush saves immediately" {
+    let a = Autosave { debounce_ms: 600u64 }
+    a.note_edit(1000u64)
+    a.note_edit(1300u64)
+    a.note_edit(1700u64)
+    assert a.due_at == 2300u64
+    assert a.settling(1800u64)
+    assert !a.tick(2299u64)
+    assert a.tick(2300u64) && a.saves == 1u64
+    a.note_edit(3000u64)
+    assert a.flush() && a.saves == 2u64 && !a.dirty
+    assert !a.flush() && a.saves == 2u64
+}
+
+test "autosave property: due_at tracks the last edit and saves exactly once at the deadline" {
+    verify.property(.{ seed: 53u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let raw = t.utf8(12)
+        let gaps = [7u64, 30u64, 90u64, 200u64, 350u64, 599u64, 600u64, 1200u64]
+        let a = Autosave { debounce_ms: 600u64 }
+        let now = 1000u64
+        a.note_edit(now)
+        let i = 0u64
+        while i < raw.len() {
+            let b = raw.byte(i)
+            let gap = gaps[(b % 8u8).to_u64()]
+            now += gap
+            a.note_edit(now)
+            // invariant after every edit: the deadline is edit time + debounce
+            if a.due_at != now + 600u64 { return false }
+            // never due before the quiet period has fully elapsed
+            if a.dirty && now < a.due_at && a.tick(a.due_at - 1u64) { return false }
+            i += 1u64
+        }
+        if !a.dirty { return false }
+        if a.tick(a.due_at - 1u64) { return false }
+        if !a.tick(a.due_at) { return false }
+        if a.saves != 1u64 || a.dirty { return false }
+        if a.tick(a.due_at + 100000u64) { return false }
+        true
+    }
+}

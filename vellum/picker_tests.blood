@@ -1,0 +1,67 @@
+namespace vellum
+
+// Tests for the in-app folder picker model: pure path helpers (Windows and
+// POSIX forms) and MemFs-backed listing / enter / up / jump navigation.
+
+test "parent_dir handles windows, posix and root paths" {
+    assert parent_dir("C:\\Users\\Ahmed\\vault") == "C:\\Users\\Ahmed"
+    assert parent_dir("C:\\Users\\Ahmed\\vault\\") == "C:\\Users\\Ahmed"
+    assert parent_dir("C:\\Users") == "C:\\"
+    assert parent_dir("C:\\") == ""
+    assert parent_dir("C:/Users/Ahmed") == "C:/Users"
+    assert parent_dir("/home/ahmed") == "/home"
+    assert parent_dir("/") == ""
+    assert parent_dir("relative") == ""
+    assert trim_dir_tail("C:\\") == "C:\\"
+    assert trim_dir_tail("C:\\vault\\\\") == "C:\\vault"
+    assert trim_dir_tail("  vault/  ") == "vault"
+}
+
+test "join_dir and recent entries build paths and labels" {
+    assert join_dir("C:\\vault", "Notes") == "C:\\vault\\Notes"
+    assert join_dir("C:\\", "Notes") == "C:\\Notes"
+    assert join_dir("C:\\vault\\", "Notes") == "C:\\vault\\Notes"
+    assert join_dir("", "Notes") == "Notes"
+    let r = Picker.recent_entries(["C:\\Users\\Ahmed\\Vault", "/home/a/notes", "plain"])
+    assert r.len() == 3u64
+    assert r[0u64].name == "Vault"
+    assert r[1u64].name == "notes"
+    assert r[2u64].name == "plain"
+    assert r[1u64].path == "/home/a/notes"
+}
+
+@tag("native") test "picker lists visible subfolders and walks enter, up and jump" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("root/Alpha/Inner")?
+        std.sys.Fs.make_dir_all("root/Beta")?
+        std.sys.Fs.make_dir_all("root/.obsidian")?
+        std.sys.Fs.write_atomic("root/note.md", std.bytes.of_str("x").view_of())?
+        let p = Picker.open("root".clone())
+        assert p.cwd == "root"
+        assert p.entries.len() == 2u64
+        let n0 = p.entries[0u64].name.clone()
+        let n1 = p.entries[1u64].name.clone()
+        assert (n0 == "Alpha" && n1 == "Beta") || (n0 == "Beta" && n1 == "Alpha")
+        // enter Alpha (find its index so the test is order-independent)
+        let ai = if n0 == "Alpha" { 0u64 } else { 1u64 }
+        p.enter(ai)
+        assert p.cwd == "root\\Alpha"
+        assert p.entries.len() == 1u64 && p.entries[0u64].name == "Inner"
+        p.enter(0u64)
+        assert p.cwd == "root\\Alpha\\Inner"
+        assert p.entries.len() == 0u64
+        p.up()
+        assert p.cwd == "root\\Alpha"
+        p.up()
+        assert p.cwd == "root"
+        p.up()
+        assert p.cwd == "root" && p.status == "already at root"
+        // jump to a typed path
+        p.jump("root/Beta".clone())
+        assert p.cwd == "root/Beta"
+        p.enter(5u64)
+        assert p.cwd == "root/Beta"
+        let empty = Picker.open("".clone())
+        assert empty.status == "type a folder path"
+    }
+}

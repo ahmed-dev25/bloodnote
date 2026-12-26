@@ -1,0 +1,130 @@
+namespace vellum
+
+// M4-b: multiline editor document over ui.SharedDocument.
+//
+// A ui.SharedDocument owns the committed text and undo history, and its text
+// field is private to package `ui`, so EditorDoc mirrors every accepted edit
+// into a ui.doc.Document that the app can read (text/rev) and persist with
+// write_note. Each edit is first committed through ui.Scene.edit_document (the
+// single writer that also remaps pane selections); the mirror is only updated
+// when the scene accepted the edit, so both histories stay in lockstep.
+
+pub struct EditorDoc {
+    pub book: ui.SharedDocument
+    pub pane: ui.authority.Owner
+    pub field: ui.Id
+    pub mirror: ui.doc.Document,
+}
+
+// Creates a shared document with one mounted pane (window 1) and the `body`
+// editor field. Fails with .None when the document id is already attached.
+pub fn EditorDoc.open(id: ui.Id, text: str) -> Option<EditorDoc> {
+    let mirror = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
+    let .Some(book) = ui.SharedDocument.new(id, text.clone(), ui.doc.HistoryLimit {}, 2u64) else { return .None }
+    let .Some(pane) = book.mount(id.child("pane"), 1u64) else { return .None }
+    .Some(EditorDoc { book: move book, pane, field: ui.key("body"), mirror: move mirror })
+}
+
+pub fn EditorDoc.text(d: EditorDoc) -> str { d.mirror.to_str() }
+pub fn EditorDoc.rev(d: EditorDoc) -> u64 { d.mirror.rev() }
+pub fn EditorDoc.len(d: EditorDoc) -> u64 { d.mirror.len() }
+
+pub fn EditorDoc.selection(d: EditorDoc) -> ui.doc.Selection {
+    match d.book.session(d.pane) {
+        .Some(p) => p.selection,
+        .None => ui.doc.Selection { anchor: 0u64, caret: 0u64 },
+    }
+}
+
+// Commits `edit` against the current revision through the scene, then mirrors
+// it. Returns the delta, or .None when the editor is not displayed/focused or
+// the revision is stale.
+pub fn EditorDoc.commit<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, edit: ui.doc.Edit) -> Option<ui.doc.EditDelta> {
+    let base = d.mirror.rev()
+    let copy = edit.clone()
+    let delta = w.edit_document(mut d.book, d.field, base, edit)?
+    let _ = d.mirror.apply(base, copy)?
+    .Some(delta)
+}
+
+pub fn EditorDoc.insert<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, at: u64, text: str) -> Option<ui.doc.EditDelta> {
+    let n = d.mirror.len()
+    let cut = if at > n { n } else { at }
+    let edit = ui.doc.Edit.Replace { selection: ui.doc.Selection { anchor: cut, caret: cut }, text: text.clone() }
+    let after = cut + text.len()
+    let res = EditorDoc.commit(mut w, mut d, edit)
+    // Park the caret right after the inserted text.
+    if res is .Some(_) {
+        let place = ui.doc.Selection { anchor: after, caret: after }
+        let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+    }
+    res
+}
+
+pub fn EditorDoc.replace<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, start: u64, end: u64, text: str) -> Option<ui.doc.EditDelta> {
+    let n = d.mirror.len()
+    let a = if start > n { n } else { start }
+    let b = if end > n { n } else { end }
+    let lo = if a <= b { a } else { b }
+    let hi = if a <= b { b } else { a }
+    let edit = ui.doc.Edit.Replace { selection: ui.doc.Selection { anchor: lo, caret: hi }, text: text.clone() }
+    let after = lo + text.len()
+    let res = EditorDoc.commit(mut w, mut d, edit)
+    if res is .Some(_) {
+        let place = ui.doc.Selection { anchor: after, caret: after }
+        let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+    }
+    res
+}
+
+pub fn EditorDoc.undo<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc) -> Option<ui.doc.EditDelta> {
+    EditorDoc.commit(mut w, mut d, .Undo)
+}
+
+pub fn EditorDoc.redo<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc) -> Option<ui.doc.EditDelta> {
+    EditorDoc.commit(mut w, mut d, .Redo)
+}
+
+// Replaces the whole buffer (note switch, task toggle sync). Returns false when
+// the text is unchanged or the editor is not live.
+pub fn EditorDoc.set_text<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, text: str) -> bool {
+    if d.text() == text { return false }
+    let n = d.mirror.len()
+    let edit = ui.doc.Edit.Replace { selection: ui.doc.Selection { anchor: 0u64, caret: n }, text: text.clone() }
+    match EditorDoc.commit(mut w, mut d, edit) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+// Ranked [[ suggestions for the open wikilink at the pane's caret.
+pub fn EditorDoc.completions(d: EditorDoc, keys: [str], limit: u64) -> Vec<Suggestion> fails { std.Malformed } {
+    let caret = d.selection().caret
+    link_suggestions(d.text(), caret, keys, limit)?
+}
+
+// Completes the open [[query at the caret to [[target]] by committing only the
+// minimal changed span, then parks the caret right after the closing ]].
+pub fn EditorDoc.complete_link<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, target: str) -> Option<ui.doc.EditDelta> {
+    let src = d.text()
+    let caret = d.selection().caret
+    let (next, new_caret) = apply_link_completion(src.clone(), caret, target)
+    if next == src { return .None }
+    let max_pre = if src.len() < next.len() { src.len() } else { next.len() }
+    let mut_pre = 0u64
+    while mut_pre < max_pre && src.byte(mut_pre) == next.byte(mut_pre) { mut_pre += 1u64 }
+    let src_rem = src.len() - mut_pre
+    let next_rem = next.len() - mut_pre
+    let max_suf = if src_rem < next_rem { src_rem } else { next_rem }
+    let mut_suf = 0u64
+    while mut_suf < max_suf && src.byte(src.len() - 1u64 - mut_suf) == next.byte(next.len() - 1u64 - mut_suf) {
+        mut_suf += 1u64
+    }
+    let del_start = mut_pre
+    let del_end = src.len() - mut_suf
+    let inserted = next[mut_pre..next.len() - mut_suf].clone()
+    let delta = EditorDoc.replace(mut w, mut d, del_start, del_end, inserted)?
+    let place = ui.doc.Selection { anchor: new_caret, caret: new_caret }
+    let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+    .Some(delta)
+}

@@ -1,0 +1,49 @@
+namespace vellum
+
+// Autosave debounce model (M4-b). Every edit marks the buffer dirty and pushes
+// the save deadline to `now + debounce_ms`; `tick` fires once the quiet period
+// has elapsed with no newer edit; `flush` saves immediately (Ctrl+S, switching
+// notes, or quitting). Pure and deterministic so the timing invariant is
+// property-tested with pkg/verify and reused by the GUI's timer scheduling.
+
+pub struct Autosave {
+    pub dirty: bool = false
+    pub due_at: u64 = 0u64
+    pub debounce_ms: u64 = 600u64
+    pub saves: u64 = 0u64,
+}
+
+pub fn Autosave.note_edit(mut a: Autosave, now_ms: u64) {
+    a.dirty = true
+    a.due_at = now_ms + a.debounce_ms
+}
+
+// Milliseconds until the scheduled save is due (0 when clean or already due).
+pub fn Autosave.pending(a: Autosave, now_ms: u64) -> u64 {
+    if !a.dirty || now_ms >= a.due_at { 0u64 } else { a.due_at - now_ms }
+}
+
+pub fn Autosave.tick(mut a: Autosave, now_ms: u64) -> bool {
+    if a.dirty && now_ms >= a.due_at {
+        a.dirty = false
+        a.saves += 1u64
+        true
+    } else {
+        false
+    }
+}
+
+pub fn Autosave.flush(mut a: Autosave) -> bool {
+    if a.dirty {
+        a.dirty = false
+        a.saves += 1u64
+        true
+    } else {
+        false
+    }
+}
+
+// True while an edit burst is still being debounced (dirty and not yet due).
+pub fn Autosave.settling(a: Autosave, now_ms: u64) -> bool {
+    a.dirty && now_ms < a.due_at
+}

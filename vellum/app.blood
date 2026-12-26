@@ -11,6 +11,11 @@ pub enum Msg {
     LineChanged(u64, str),
     VaultPathChanged(str),
     OpenVault,
+    OpenPicker,
+    PickerEnter(u64),
+    PickerUp,
+    PickerUse,
+    ClosePicker,
     Select(u64),
     ToggleSidebar,
     ToggleSplit,
@@ -33,6 +38,9 @@ pub struct AppState {
     pub query: str = ""
     pub vault_input: str = ""
     pub recent: Vec<str> = []
+    pub picker: Picker = Picker {}
+    pub picker_open: bool = false
+    pub autosave: Autosave = Autosave {}
     pub dirty: bool = false
     pub status: str = "loaded"
     pub selected: u64 = 0
@@ -98,6 +106,11 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             s.vault_input = p
         }
         .OpenVault => {}
+        .OpenPicker => s.picker_open = true
+        .PickerEnter(_) => {}
+        .PickerUp => {}
+        .PickerUse => {}
+        .ClosePicker => s.picker_open = false
         .LineChanged(ln, txt) => {
             let lines = s.body.lines()
             let out: Vec<str> = []
@@ -125,9 +138,11 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                 k += 1u64
             }
             s.dirty = true
+            s.autosave.note_edit(0u64)
             s.status = "modified".clone()
         }
         .Select(i) => {
+            s.autosave.dirty = false
             s.load_body(i)
             s.dirty = false
             s.status = "loaded".clone()
@@ -172,6 +187,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                     }
                     s.body = next
                     s.dirty = true
+                    s.autosave.note_edit(0u64)
                     s.status = "modified".clone()
                 }
                 .None => {}
@@ -191,6 +207,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                 k += 1u64
             }
             s.dirty = false
+            let _ = s.autosave.flush()
             s.status = "saved".clone()
         }
         .ToggleSidebar => s.sidebar = !s.sidebar
@@ -271,10 +288,25 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     v.field("vault_path", "Vault folder path", s.vault_input.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .VaultPathChanged(q) })
                     v.row("vault_actions", ui.Box { gap: 8.0 }) { mut v =>
                         v.button("open_vault", "Open vault", .OpenVault)
+                        v.button("browse_folders", "Browse folders…", .OpenPicker)
                         let r = 0u64
                         while r < s.recent.len() && r < 4u64 {
                             v.button("recent_${r}", s.recent[r].clone(), .VaultPathChanged(s.recent[r].clone()))
                             r += 1u64
+                        }
+                    }
+                    if s.picker_open {
+                        v.text("picker_cwd", "Folder browser: ${s.picker.cwd}", heading)
+                        v.row("picker_nav", ui.Box { gap: 8.0 }) { mut v =>
+                            v.button("picker_up", ".. (up)", .PickerUp)
+                            v.button("picker_use", "Open this folder", .PickerUse)
+                            v.button("picker_cancel", "Cancel", .ClosePicker)
+                        }
+                        let pcount = s.picker.entries.len()
+                        let pi = 0u64
+                        while pi < pcount && pi < 10u64 {
+                            v.button("picker_${pi}", s.picker.entries[pi].name.clone(), .PickerEnter(pi))
+                            pi += 1u64
                         }
                     }
                     v.button("palette_close", "Close palette", .ClosePalette)
@@ -378,7 +410,33 @@ pub fn save_recent(recent: [str]) needs { std.sys.Env, std.sys.Fs } {
 pub fn on_full(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env } {
     let is_save = msg == .Save
     let is_open = msg == .OpenVault
+    let is_pick = msg == .OpenPicker
+    let is_up = msg == .PickerUp
+    let is_use = msg == .PickerUse
+    let picked: Option<u64> = if msg is .PickerEnter(i) { .Some(i) } else { .None }
     apply(mut s, move msg)
+    if is_pick {
+        s.picker = Picker.open(s.vault_root.clone())
+        s.picker_open = true
+        return
+    }
+    if is_up {
+        s.picker.up()
+        return
+    }
+    if picked is .Some(i) {
+        s.picker.enter(i)
+        return
+    }
+    if is_use {
+        let target = s.picker.cwd.clone()
+        if !target.is_empty() {
+            open_vault_now(mut s, target)
+            save_recent(s.recent.view_of())
+            s.picker_open = false
+        }
+        return
+    }
     if is_open {
         let path = s.vault_input.trim().clone()
         if !path.is_empty() {

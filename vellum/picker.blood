@@ -1,0 +1,135 @@
+namespace vellum
+
+// M4-b: in-app folder picker model. The `ui` package has no native folder
+// dialog, so Vellum browses folders itself with the app's own controls: `cwd`
+// is the folder currently shown, `entries` its visible subdirectories, and the
+// user can enter a child, go up, or jump to a typed path (or a recent vault).
+// Pure path helpers + a thin std.sys.Fs wrapper, so it is fully MemFs-testable.
+
+pub struct PickerEntry {
+    pub name: str,
+    pub path: str,
+}
+
+pub struct Picker {
+    pub cwd: str = ""
+    pub entries: Vec<PickerEntry> = []
+    pub status: str = "",
+}
+
+// Trims redundant trailing separators but keeps roots like "C:\" and "/".
+pub fn trim_dir_tail(path: str) -> str {
+    let p = path.trim().clone()
+    while p.len() > 1u64 && (p.ends_with("\\") || p.ends_with("/")) {
+        if p.len() == 3u64 && p.byte(1u64) == 58u8 { break }
+        p = p[0u64..p.len() - 1u64].clone()
+    }
+    p
+}
+
+// Parent folder of a Windows or POSIX path; "" means there is no parent
+// (relative path, drive root, or filesystem root).
+pub fn parent_dir(path: str) -> str {
+    let p = trim_dir_tail(path.clone())
+    let cut = 0u64
+    let found = false
+    let i = 0u64
+    while i < p.len() {
+        let c = p.byte(i)
+        if c == 92u8 || c == 47u8 {
+            cut = i
+            found = true
+        }
+        i += 1u64
+    }
+    if !found { return "".clone() }
+    if cut == 0u64 {
+        if p.len() == 1u64 { return "".clone() }
+        return p[0u64..1u64].clone()
+    }
+    if cut == 2u64 && p.byte(1u64) == 58u8 {
+        if p.len() == 3u64 { return "".clone() }
+        return p[0u64..3u64].clone()
+    }
+    p[0u64..cut].clone()
+}
+
+pub fn join_dir(dir: str, name: str) -> str {
+    if dir.is_empty() { return name.clone() }
+    if dir.ends_with("\\") || dir.ends_with("/") { return std.text.join([dir.clone(), name.clone()], "") }
+    std.text.join([dir.clone(), "\\", name.clone()], "")
+}
+
+// Visible, non-hidden subdirectories of `dir` (dot-folders and hidden entries
+// skipped, matching the vault scanner's ignore rules).
+pub fn list_subdirs(dir: str) -> Vec<PickerEntry> needs { std.sys.Fs } {
+    let out: Vec<PickerEntry> = []
+    let items = try { std.sys.Fs.list(dir.clone())? } catch { e => [] }
+    let i = 0u64
+    while i < items.len() {
+        let name = items[i].name.clone()
+        if (items[i].kind is .Dir) && !items[i].hidden && !name.starts_with(".") {
+            out.push(PickerEntry { name: name.clone(), path: join_dir(dir.clone(), name) })
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn Picker.open(dir: str) -> Picker needs { std.sys.Fs } {
+    let d = trim_dir_tail(dir.clone())
+    let entries = list_subdirs(d.clone())
+    let status = if d.is_empty() { "type a folder path".clone() } else { "".clone() }
+    Picker { cwd: d, entries, status }
+}
+
+pub fn Picker.enter(mut p: Picker, entry_index: u64) needs { std.sys.Fs } {
+    if entry_index < p.entries.len() {
+        let next = p.entries[entry_index].path.clone()
+        p.cwd = next.clone()
+        p.entries = list_subdirs(next)
+        p.status = "".clone()
+    }
+}
+
+pub fn Picker.up(mut p: Picker) needs { std.sys.Fs } {
+    let parent = parent_dir(p.cwd.clone())
+    if parent.is_empty() {
+        p.status = "already at root".clone()
+        return
+    }
+    p.cwd = parent.clone()
+    p.entries = list_subdirs(parent)
+    p.status = "".clone()
+}
+
+pub fn Picker.jump(mut p: Picker, dir: str) needs { std.sys.Fs } {
+    let d = trim_dir_tail(dir.clone())
+    p.cwd = d.clone()
+    p.entries = list_subdirs(d)
+    p.status = "".clone()
+}
+
+// Picker entries for the app's most-recent vaults, as quick jumps.
+pub fn Picker.recent_entries(recent: [str]) -> Vec<PickerEntry> {
+    let out: Vec<PickerEntry> = []
+    let i = 0u64
+    while i < recent.len() {
+        let p = recent[i].clone()
+        let name = if p.is_empty() { "".clone() } else {
+            let t = trim_dir_tail(p.clone())
+            let cut = 0u64
+            let found = false
+            let k = 0u64
+            while k < t.len() {
+                let c = t.byte(k)
+                if c == 92u8 || c == 47u8 { cut = k; found = true }
+                k += 1u64
+            }
+            if found && cut + 1u64 < t.len() { t[cut + 1u64..t.len()].clone() } else { t.clone() }
+        }
+        out.push(PickerEntry { name, path: p })
+        i += 1u64
+    }
+    out
+}
