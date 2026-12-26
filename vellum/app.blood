@@ -5,8 +5,9 @@ namespace vellum
 // using the pure helpers from views.blood / editor.blood. Saving uses std.sys.Fs
 // lexically provided by main.
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum Msg {
+    SearchChanged(str),
     Select(u64),
     ToggleSidebar,
     ToggleSplit,
@@ -26,6 +27,7 @@ pub struct AppState {
     pub notes: Vec<NoteSummary> = []
     pub docs: Vec<NoteDoc> = []
     pub body: str = ""
+    pub query: str = ""
     pub dirty: bool = false
     pub status: str = "loaded"
     pub selected: u64 = 0
@@ -73,8 +75,20 @@ pub fn open_state(root: str, vault_name: str, docs: Vec<NoteDoc>) -> AppState fa
     s
 }
 
+pub fn index_of_key(notes: [NoteSummary], key: str) -> Option<u64> {
+    let i = 0u64
+    while i < notes.len() {
+        if notes[i].key == key { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
 pub fn apply(mut s: AppState, move msg: Msg) {
     match move msg {
+        .SearchChanged(q) => {
+            s.query = q
+        }
         .Select(i) => {
             s.load_body(i)
             s.dirty = false
@@ -211,7 +225,13 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     v.button("next", "Next note", .NextNote)
                 }
                 if s.palette_open {
-                    v.text("palette_hint", "Command palette: use the sidebar, Ctrl+S to save, Esc to close", muted)
+                    v.field("search", "Search notes", s.query.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .SearchChanged(q) })
+                    let hits = search_docs(s.docs.view_of(), s.query.clone()) ?? []
+                    let h = 0u64
+                    while h < hits.len() && h < 8u64 {
+                        v.button("hit_${h}", hits[h].title.clone(), .Select(index_of_key(s.notes.view_of(), hits[h].key.clone()) ?? 0u64))
+                        h += 1u64
+                    }
                     v.button("palette_close", "Close palette", .ClosePalette)
                 }
             }

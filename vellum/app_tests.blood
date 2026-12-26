@@ -54,6 +54,15 @@ test "toggle task edits body and in-memory doc and marks dirty" {
     assert s.palette_open == false
 }
 
+test "search changed updates query and palette results filter docs" {
+    let s = open_state("v", "demo", app_docs())?
+    apply(mut s, .SearchChanged("Plan".clone()))
+    assert s.query == "Plan"
+    let hits = search_docs(s.docs.view_of(), s.query.clone())?
+    assert hits.len() == 1u64 && hits[0u64].key == "Projects/Kickoff"
+    assert index_of_key(s.notes.view_of(), "Projects/Kickoff") == .Some(1u64)
+}
+
 test "toggles flip sidebar, split, palette and theme independently" {
     let s = AppState {}
     apply(mut s, .ToggleSidebar)
