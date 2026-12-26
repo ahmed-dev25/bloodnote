@@ -15,6 +15,7 @@ pub struct LinkEdge {
     pub start: u64,
     pub end: u64,
     pub embed: bool,
+    pub heading: Option<str>,
 }
 
 pub struct LinkIndex {
@@ -136,6 +137,7 @@ pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
                         start: l.start,
                         end: l.end,
                         embed: is_embed_at(doc.text, l.start),
+                        heading: l.heading.clone(),
                     }),
                     .None => unresolved += 1u64,
                 }
@@ -159,6 +161,7 @@ pub fn LinkIndex.backlinks(idx: LinkIndex, key: str) -> Vec<LinkEdge> {
                 start: idx.edges[i].start,
                 end: idx.edges[i].end,
                 embed: idx.edges[i].embed,
+                heading: idx.edges[i].heading.clone(),
             })
         }
         i += 1u64

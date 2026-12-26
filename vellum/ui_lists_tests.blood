@@ -80,3 +80,25 @@ test "line_col and count_words" {
     assert count_words("") == 0u64
     assert count_words("a\tb\r\nc") == 3u64
 }
+
+test "outgoing_links keeps heading anchors for linked targets" {
+    let docs: Vec<NoteDoc> = [
+        NoteDoc { key: "A", text: "[[B#Section One]] and [[B]] and [[C|alias]]\n" },
+        NoteDoc { key: "B", text: "## Section One\ntext\n" },
+        NoteDoc { key: "C", text: "c\n" },
+    ]
+    let idx = LinkIndex.build(docs.view_of())?
+    let outs = outgoing_links(idx, "A")
+    assert outs.len() == 2u64
+    assert outs[0u64].key == "B" && outs[0u64].heading == "Section One"
+    assert outs[1u64].key == "C" && outs[1u64].heading.is_empty()
+    // a later link with a heading fills an empty anchor
+    let docs2: Vec<NoteDoc> = [
+        NoteDoc { key: "A", text: "[[B]] then [[B#Top]]\n" },
+        NoteDoc { key: "B", text: "# Top\n" },
+    ]
+    let idx2 = LinkIndex.build(docs2.view_of())?
+    assert outgoing_links(idx2, "A")[0u64].heading == "Top"
+    // outgoing_keys still lists distinct keys
+    assert outgoing_keys(idx2, "A").len() == 1u64
+}

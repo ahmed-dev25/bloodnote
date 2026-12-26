@@ -1,0 +1,213 @@
+namespace vellum
+
+// Tests for the polish batch: in-note find (Ctrl+F), palette hit jump-to-match,
+// wikilink heading-jump links, quick-capture target (Inbox/daily), recents in
+// state.json and shortcut/help overlay state.
+
+priv fn pt_draw(g: Gui, mut v: ui.View<Msg>) {
+    gui_draw(g, mut v)
+}
+
+@tag("native") test "find bar counts matches and Enter cycles through them with wrap" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "One two one")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // Ctrl+F opens the find bar (state pure) and closes other overlays
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleHelp, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.help_open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleFind, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.find_open && !g.app.help_open && g.find_focus
+        let _ = ui.dispatch_with(mut w, mut g, .FindChanged("one"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.find_total == 2u64 && g.find_pos == 0u64
+        // first Next selects the match at the caret (offset 0)
+        let _ = ui.dispatch_with(mut w, mut g, .FindNext, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.editor.selection().caret == 0u64 && g.find_pos == 1u64
+        assert g.app.status == "match 1 of 2"
+        // second Next moves to the next occurrence at offset 8
+        let _ = ui.dispatch_with(mut w, mut g, .FindNext, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.editor.selection().caret == 8u64 && g.find_pos == 2u64
+        // third Next wraps back to offset 0
+        let _ = ui.dispatch_with(mut w, mut g, .FindNext, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.editor.selection().caret == 0u64 && g.find_pos == 1u64
+        // query with no matches reports it
+        let _ = ui.dispatch_with(mut w, mut g, .FindChanged("zzz"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.find_total == 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .FindNext, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.status == "no matches"
+        // CloseFind clears the query and resets the counters
+        let _ = ui.dispatch_with(mut w, mut g, .CloseFind, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.find_open && g.app.find_query.is_empty() && g.find_total == 0u64 && !g.find_focus
+    }
+}
+
+@tag("native") test "opening a full-text palette hit jumps the caret to the first match" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "nothing here")?
+        write_note("v", "Beta", "launch plan: release notes")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .TogglePalette, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SearchChanged("release"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1000u64)
+        assert g.hits.len() == 1u64 && g.hits[0u64].key == "Beta"
+        let _ = ui.dispatch_with(mut w, mut g, .OpenHit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Beta"
+        // the caret lands on "release" inside the note body
+        let caret = g.editor.selection().caret
+        assert g.editor.text()[caret..caret + 7u64].clone() == "release"
+        // quick-switch mode (Ctrl+O) does not move the caret into the body
+        let _ = ui.dispatch_with(mut w, mut g, .Select(0u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleQuickSwitch, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SearchChanged("beta"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1100u64)
+        assert g.hits.len() == 1u64 && g.hits[0u64].key == "Beta"
+        let _ = ui.dispatch_with(mut w, mut g, .OpenHit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Beta" && g.editor.selection().caret == 0u64
+    }
+}
+
+@tag("native") test "OpenLink jumps to the linked heading and falls back to the note top" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Source", "See [[Target#Section B]]\n")?
+        write_note("v", "Target", "# Top\nbody\n## Section B\ntext\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        g.app.split = true
+        g.link_idx = LinkIndex.build(g.app.docs.view_of()) ?? LinkIndex { edges: [], unresolved: 0u64 }
+        // the outgoing link carries the heading anchor
+        let outs = outgoing_links(g.link_idx, "Source")
+        assert outs.len() == 1u64 && outs[0u64].key == "Target" && outs[0u64].heading == "Section B"
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Target", "Section B"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Target"
+        let caret = g.editor.selection().caret
+        assert caret == 11u64 && g.editor.text()[caret..caret + 2u64].clone() == "##"
+        // a missing heading still opens the note (at the top)
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Source", ""), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Source"
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Target", "No Such Heading"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Target" && g.editor.selection().caret == 0u64
+        // unknown target reports a status instead of switching
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Ghost", ""), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.selected_key() == "Target" && g.app.status == "link target not found"
+    }
+}
+
+@tag("native") test "quick capture target toggles between Inbox and today's daily note and persists" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "# Inbox\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        std.sys.Fs.make_dir_all("data")?
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        assert g.app.capture_target == "Inbox"
+        // switch the target to the daily note; the preference is saved
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCaptureTarget, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.capture_target == "daily"
+        assert load_settings("data").capture_target == "daily"
+        // capture creates today's daily note with a heading and the task line
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCapture, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("buy milk"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let dkey = std.text.join(["Daily/", today_string()], "")
+        assert g.app.status == std.text.join(["captured to ", dkey.clone()], "")
+        assert note_exists("v", dkey.clone())?
+        let daily_txt = read_note("v", dkey.clone())?
+        assert daily_txt.contains("# ")
+        assert daily_txt.ends_with("- buy milk\n")
+        // a custom daily folder is respected by capture too
+        let _ = ui.dispatch_with(mut w, mut g, .SetDailyFolder("Journal"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCapture, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("second"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let jkey = std.text.join(["Journal/", today_string()], "")
+        assert read_note("v", jkey.clone())?.ends_with("- second\n")
+        // switch back to Inbox and capture there
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCaptureTarget, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.capture_target == "Inbox" && load_settings("data").capture_target == "Inbox"
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCapture, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("third"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert read_note("v", "Inbox")?.contains("- third\n")
+        assert g.app.status == "captured to Inbox"
+    }
+}
+
+@tag("native") test "opening a vault appends it to state.json recents and keeps recent.txt" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v1", "One", "one")?
+        write_note("v2", "Two", "two")?
+        std.sys.Fs.make_dir_all("data/")?
+        let s = load_state("v1")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data/"
+        g.app.recent = ["v1"]
+        open_vault_now(mut g, "v2")
+        assert g.app.vault_root == "v2"
+        assert g.app.recent.len() == 2u64 && g.app.recent[1u64] == "v2"
+        let st = load_settings("data/")
+        assert st.recent.len() == 2u64 && st.recent[0u64] == "v1" && st.recent[1u64] == "v2"
+        // legacy recent.txt is still written for older builds
+        let txt = try { std.sys.Fs.read_text("data/recent.txt")? } catch { e => "" }
+        assert txt.contains("v1") && txt.contains("v2")
+    }
+}
+
+test "open-search, help and close-palette transitions are pure state changes" {
+    let s = AppState { palette_open: true, palette_mode: 1u8, query: "x", find_open: true, help_open: true }
+    apply(mut s, .OpenSearch)
+    assert s.palette_open && s.palette_mode == 0u8 && s.query.is_empty() && !s.find_open && !s.help_open
+    apply(mut s, .ToggleHelp)
+    assert s.help_open && !s.palette_open
+    apply(mut s, .ClosePalette)
+    assert !s.help_open && !s.palette_open && !s.find_open
+    // ToggleFind opens (never closes) and leaves other overlays closed
+    apply(mut s, .ToggleHelp)
+    apply(mut s, .ToggleFind)
+    assert s.find_open && !s.help_open
+    apply(mut s, .FindChanged("abc"))
+    assert s.find_query == "abc"
+    apply(mut s, .ToggleFind)
+    assert s.find_open && s.find_query == "abc"
+    apply(mut s, .CloseFind)
+    assert !s.find_open && s.find_query.is_empty()
+    // capture target only ever toggles between Inbox and daily
+    let t = AppState {}
+    apply(mut t, .ToggleCaptureTarget)
+    assert t.capture_target == "daily"
+    apply(mut t, .ToggleCaptureTarget)
+    assert t.capture_target == "Inbox"
+}

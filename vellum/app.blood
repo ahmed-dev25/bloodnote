@@ -69,6 +69,14 @@ pub enum Msg {
     DuplicateNote,
     SetDailyFolder(str),
     InsertTemplate(str),
+    OpenLink(str, str),
+    OpenSearch,
+    ToggleFind,
+    FindChanged(str),
+    FindNext,
+    CloseFind,
+    ToggleHelp,
+    ToggleCaptureTarget,
 }
 
 @derive(Eq)
@@ -122,6 +130,10 @@ pub struct AppState {
     pub external_conflict: bool = false
     pub last_note: str = ""
     pub last_caret: u64 = 0u64
+    pub find_open: bool = false
+    pub find_query: str = ""
+    pub help_open: bool = false
+    pub capture_target: str = "Inbox"
     pub dark: bool = true,
 }
 
@@ -166,7 +178,11 @@ pub struct Gui {
     pub hits_mode: u8 = 255u8
     pub hits_dirty: bool = true
     pub today: str = ""
-    pub outline_cache: Vec<OutlineItem> = [],
+    pub outline_cache: Vec<OutlineItem> = []
+    pub find_pos: u64 = 0u64
+    pub find_total: u64 = 0u64
+    pub find_focus: bool = false
+    pub rename_focus: bool = false,
 }
 
 // One decoded preview image (BMP): uploaded texture id and display size in points.
@@ -241,6 +257,25 @@ pub fn body_field() -> ui.Id {
 // Key path of the palette search field (focused while the palette is open).
 pub fn search_field() -> ui.Id {
     ui.key("root").child("main").child("editor_col").child("search")
+}
+
+// Key path of the in-note find field (focused while find is open).
+pub fn find_field() -> ui.Id {
+    ui.key("root").child("main").child("editor_col").child("find")
+}
+
+// Key path of the rename field (focused when rename is opened with F2/Rename).
+pub fn rename_field() -> ui.Id {
+    ui.key("root").child("main").child("editor_col").child("rename_field")
+}
+
+// Which field the editor focus returns to after an overlay closes or an action
+// asks for a refocus: palette search, find, rename, or the note body.
+pub fn refocus_target(g: Gui) -> ui.Id {
+    if g.app.palette_open { return search_field() }
+    if g.app.find_open && g.find_focus { return find_field() }
+    if g.app.rename_open && g.rename_focus { return rename_field() }
+    body_field()
 }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
@@ -475,6 +510,40 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         .DuplicateNote => {}
         .SetDailyFolder(f) => s.daily_folder = if f.trim().is_empty() { "Daily" } else { f.trim().clone() }
         .InsertTemplate(_) => {}
+        .OpenLink(_, _) => {}
+        .OpenSearch => {
+            s.palette_open = true
+            s.palette_mode = 0u8
+            s.query = ""
+            s.hit_sel = 0u64
+            s.picker_open = false
+            s.find_open = false
+            s.help_open = false
+        }
+        .ToggleFind => {
+            if !s.find_open {
+                s.find_open = true
+                s.find_query = ""
+                s.palette_open = false
+                s.picker_open = false
+                s.help_open = false
+            }
+        }
+        .FindChanged(q) => s.find_query = q
+        .FindNext => {}
+        .CloseFind => {
+            s.find_open = false
+            s.find_query = ""
+        }
+        .ToggleHelp => {
+            s.help_open = !s.help_open
+            if s.help_open {
+                s.palette_open = false
+                s.picker_open = false
+                s.find_open = false
+            }
+        }
+        .ToggleCaptureTarget => s.capture_target = if s.capture_target == "daily" { "Inbox" } else { "daily" }
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
             if !s.notes.is_empty() { switch_note(mut s, (s.selected + 1u64) % s.notes.len()) }
@@ -518,6 +587,8 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                 s.query = ""
                 s.hit_sel = 0u64
                 s.picker_open = false
+                s.find_open = false
+                s.help_open = false
             }
             s.palette_open = !s.palette_open
         }
@@ -525,6 +596,9 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             s.palette_open = false
             s.picker_open = false
             s.rename_open = false
+            s.find_open = false
+            s.find_query = ""
+            s.help_open = false
         }
         .ToggleTheme => s.dark = !s.dark
         .TogglePreview => s.preview = !s.preview
@@ -881,6 +955,7 @@ pub fn open_vault_now(mut g: Gui, path: str) needs { std.sys.Fs } {
         take_jump(mut g)
         g.autosave = Autosave {}
         save_recent(g.data_dir.clone(), g.app.recent.view_of())
+        save_settings(g.data_dir.clone(), g.app.clone())
     } else {
         g.app.status = "open failed"
     }
@@ -1020,7 +1095,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let is_daily = msg == .OpenDaily
     let is_rename_submit = msg == .RenameSubmit
     let is_delete = msg == .DeleteNote
-    let is_palette_toggle = msg == .TogglePalette || msg == .ClosePalette
+    let is_palette_toggle = msg == .TogglePalette || msg == .ClosePalette || msg == .OpenSearch
     let qs_toggle = msg == .ToggleQuickSwitch
     let open_hit = msg == .OpenHit
     let is_dup = msg == .DuplicateNote
@@ -1029,7 +1104,14 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let set_caret: Option<u64> = if msg is .SetCaretAt(o) { .Some(o) } else { .None }
     let template_key: Option<str> = if msg is .InsertTemplate(k) { .Some(k.clone()) } else { .None }
     let drive_target: Option<str> = if msg is .PickerDrive(p) { .Some(p.clone()) } else { .None }
-    let settings_msg = msg == .ToggleTheme || msg == .ToggleSidebar || msg == .TogglePreview || msg == .ToggleSplit || msg == .SidebarWider || msg == .SidebarNarrower || msg is .ToggleFolder(_) || msg is .SetDailyFolder(_)
+    let open_link: Option<(str, str)> = if msg is .OpenLink(k, h) { .Some((k.clone(), h.clone())) } else { .None }
+    let is_find_next = msg == .FindNext
+    let is_find_toggle = msg == .ToggleFind
+    let find_changed = msg is .FindChanged(_)
+    let is_close_find = msg == .CloseFind
+    let msg_close_palette = msg == .ClosePalette
+    let msg_toggle_rename = msg == .ToggleRename
+    let settings_msg = msg == .ToggleTheme || msg == .ToggleSidebar || msg == .TogglePreview || msg == .ToggleSplit || msg == .SidebarWider || msg == .SidebarNarrower || msg is .ToggleFolder(_) || msg is .SetDailyFolder(_) || msg == .ToggleCaptureTarget
     let was_pal = g.app.palette_open
     if drive_target is .Some(p) {
         g.app.picker.jump(p)
@@ -1040,15 +1122,88 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         if g.hits.len() > 0u64 {
             if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
             let key = g.hits[g.app.hit_sel % g.hits.len()].key.clone()
+            let term = if g.app.palette_mode == 0u8 { first_search_term(g.app.query.clone()) } else { "" }
             match index_of_key(g.app.notes.view_of(), key) {
                 .Some(ix) => {
                     apply(mut g.app, .Select(ix))
                     ensure_selected_loaded(mut g)
                     take_jump(mut g)
+                    let jump_to = 0u64
+                    if !term.is_empty() {
+                        match find_ci(note_text_for(g.app.docs.view_of(), key.clone()), term.clone(), 0u64, false) {
+                            .Some(off) => jump_to = off,
+                            .None => {}
+                        }
+                    }
+                    g.pending.push(.SetCaret(jump_to))
                     g.refocus = true
                     return cmds
                 }
                 .None => {}
+            }
+        }
+        return cmds
+    }
+    if open_link is .Some(pair) {
+        let key = pair.0.clone()
+        let heading = pair.1.clone()
+        if !key.is_empty() {
+            if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
+            match index_of_key(g.app.notes.view_of(), key.clone()) {
+                .Some(ix) => {
+                    apply(mut g.app, .Select(ix))
+                    ensure_selected_loaded(mut g)
+                    take_jump(mut g)
+                    let jump_to = 0u64
+                    if !heading.is_empty() {
+                        match heading_offset(note_text_for(g.app.docs.view_of(), key.clone()), heading.clone()) {
+                            .Some(off) => jump_to = off,
+                            .None => {}
+                        }
+                    }
+                    g.pending.push(.SetCaret(jump_to))
+                    g.refocus = true
+                }
+                .None => g.app.status = "link target not found",
+            }
+        }
+        return cmds
+    }
+    if is_find_next {
+        let q = g.app.find_query.clone()
+        if !g.app.find_open || q.is_empty() {
+            g.app.status = "find: type something to search for"
+            return cmds
+        }
+        let text = g.editor.text()
+        let total = count_matches_ci(text.clone(), q.clone())
+        g.find_total = total
+        let caret = g.editor.selection().caret
+        let start = if caret < text.len() { caret } else { 0u64 }
+        let first = find_ci(text.clone(), q.clone(), start, true)
+        // After the first jump, pressing Next again skips the match under the caret.
+        let skip_current = g.find_pos > 0u64
+        let chosen: Option<u64> = match first {
+            .Some(at) => {
+                if skip_current && at == caret && text.len() > 0u64 {
+                    find_ci(text.clone(), q.clone(), if caret + 1u64 < text.len() { caret + 1u64 } else { 0u64 }, true)
+                } else {
+                    .Some(at)
+                }
+            }
+            .None => .None,
+        }
+        match chosen {
+            .Some(off) => {
+                let before = count_matches_ci(text[0u64..off].clone(), q.clone())
+                g.find_pos = if total == 0u64 { 0u64 } else { before % total + 1u64 }
+                g.find_focus = false
+                g.pending.push(.SetCaret(off))
+                g.app.status = std.text.join(["match ", std.text.show(g.find_pos), " of ", std.text.show(total)], "")
+            }
+            .None => {
+                g.find_pos = 0u64
+                g.app.status = "no matches"
             }
         }
         return cmds
@@ -1207,6 +1362,31 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     ensure_selected_loaded(mut g)
     if g.app.palette_open != was_pal || is_palette_toggle || qs_toggle { g.refocus = true }
     if qs_toggle { g.hits_dirty = true }
+    if is_find_toggle {
+        g.find_focus = true
+        g.find_pos = 0u64
+        g.find_total = if g.app.find_open { count_matches_ci(g.editor.text(), g.app.find_query.clone()) } else { 0u64 }
+        g.refocus = true
+    }
+    if is_close_find {
+        g.find_focus = false
+        g.find_pos = 0u64
+        g.find_total = 0u64
+        g.refocus = true
+    }
+    if find_changed && g.app.find_open {
+        g.find_total = count_matches_ci(g.editor.text(), g.app.find_query.clone())
+        g.find_pos = 0u64
+    }
+    if msg_close_palette && g.find_focus {
+        g.find_focus = false
+        g.refocus = true
+    }
+    if msg_toggle_rename && g.app.rename_open {
+        g.rename_focus = true
+        g.refocus = true
+    }
+    if !g.app.rename_open { g.rename_focus = false }
     if settings_msg { save_settings(g.data_dir.clone(), g.app.clone()) }
     if opens_panels {
         g.index_dirty = true
@@ -1255,21 +1435,44 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         g.app.capture_open = false
         g.app.capture_text = ""
         if !text.is_empty() && !g.app.vault_root.is_empty() {
-            let ok = try { append_capture(g.app.vault_root.clone(), text.clone())?; true } catch { e => false }
-            if ok {
-                let was_inbox = g.app.selected_key() == "Inbox"
-                let _ = refresh_docs(mut g)
-                if was_inbox {
-                    match index_of_key(g.app.notes.view_of(), "Inbox") {
-                        .Some(ix) => switch_note(mut g.app, ix),
-                        .None => {}
+            if g.app.capture_target == "daily" {
+                if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
+                let made: Option<str> = try {
+                    .Some(append_daily_capture(g.app.vault_root.clone(), g.app.daily_folder.clone(), today_string(), text.clone())?)
+                } catch { e => .None }
+                match made {
+                    .Some(key) => {
+                        let was_open = g.app.selected_key() == key
+                        let _ = refresh_docs(mut g)
+                        if was_open {
+                            match index_of_key(g.app.notes.view_of(), key.clone()) {
+                                .Some(ix) => switch_note(mut g.app, ix),
+                                .None => {}
+                            }
+                            take_jump(mut g)
+                            g.autosave = Autosave {}
+                        }
+                        g.app.status = std.text.join(["captured to ", key], "")
                     }
-                    take_jump(mut g)
-                    g.autosave = Autosave {}
+                    .None => g.app.status = "capture failed",
                 }
-                g.app.status = "captured to Inbox"
             } else {
-                g.app.status = "capture failed"
+                let ok = try { append_capture(g.app.vault_root.clone(), text.clone())?; true } catch { e => false }
+                if ok {
+                    let was_inbox = g.app.selected_key() == "Inbox"
+                    let _ = refresh_docs(mut g)
+                    if was_inbox {
+                        match index_of_key(g.app.notes.view_of(), "Inbox") {
+                            .Some(ix) => switch_note(mut g.app, ix),
+                            .None => {}
+                        }
+                        take_jump(mut g)
+                        g.autosave = Autosave {}
+                    }
+                    g.app.status = "captured to Inbox"
+                } else {
+                    g.app.status = "capture failed"
+                }
             }
         } else {
             g.app.status = "nothing to capture"
@@ -1658,6 +1861,11 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { ctrl: true }, .ToggleQuickSwitch)
         v.key(ui.KeyIn.Char { ch: 91u32 }, ui.Mods { ctrl: true }, .NavBack)
         v.key(ui.KeyIn.Char { ch: 93u32 }, ui.Mods { ctrl: true }, .NavForward)
+        v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { ctrl: true }, .NewNote)
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .ToggleFind)
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { ctrl: true, shift: true }, .OpenSearch)
+        v.key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, .ToggleRename)
+        v.key(ui.KeyIn.F { n: 1u8 }, ui.Mods {}, .ToggleHelp)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .ClosePalette)
 
         v.row("main", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
@@ -1720,6 +1928,27 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     v.button("tasks", "Tasks (Ctrl+T)", .ToggleTasks)
                     v.button("capture", "Capture (Ctrl+Shift+C)", .ToggleCapture)
                 }
+                if s.find_open {
+                    v.row("find_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
+                        v.field("find", "Find in note (Enter next, Esc close)", s.find_query.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .FindChanged(q) })
+                        v.button("find_next", "Next (Enter)", .FindNext)
+                        v.button("find_close", "Close (Esc)", .CloseFind)
+                        let fcount = if g.find_total == 0u64 { "0 / 0" } else { std.text.join([std.text.show(g.find_pos), " / ", std.text.show(g.find_total)], "") }
+                        v.text("find_count", fcount, muted)
+                    }
+                }
+                if s.help_open {
+                    v.col("help_list", ui.Box { gap: 2.0, style: side }) { mut v =>
+                        v.text("help_title", "KEYBOARD SHORTCUTS", muted)
+                        v.text("help_1", "Ctrl+O quick switch · Ctrl+P palette · Ctrl+Shift+F search vault", ui.StyleId.none())
+                        v.text("help_2", "Ctrl+N new note · F2 rename (Enter applies, Esc cancels) · Ctrl+S save", ui.StyleId.none())
+                        v.text("help_3", "Ctrl+F find in note (Enter next, Esc close) · Enter continues lists · Tab indent · Shift+Tab outdent", ui.StyleId.none())
+                        v.text("help_4", "Ctrl+D daily note · Ctrl+T tasks (All/Inbox/Today) · Ctrl+Shift+C quick capture", ui.StyleId.none())
+                        v.text("help_5", "Ctrl+E preview · Ctrl+\\ backlinks · Ctrl+B sidebar · Ctrl+[ / Ctrl+] history", ui.StyleId.none())
+                        v.text("help_6", "Esc closes palette/find/rename/help · F1 toggles this list", muted)
+                        v.button("help_close", "Close (Esc)", .ClosePalette)
+                    }
+                }
                 if s.rename_open {
                     v.row("rename_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
                         v.field("rename_field", "New note name", s.rename_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .RenameChanged(q) })
@@ -1728,9 +1957,13 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     }
                 }
                 if s.capture_open {
+                    let cap_label = if s.capture_target == "daily" { "Quick capture to daily note" } else { "Quick capture to Inbox" }
+                    let cap_add = if s.capture_target == "daily" { "Add to daily" } else { "Add to Inbox" }
+                    let cap_sw = if s.capture_target == "daily" { "Target: daily (switch to Inbox)" } else { "Target: Inbox (switch to daily)" }
                     v.row("capture_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
-                        v.field("capture_field", "Quick capture to Inbox", s.capture_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .CaptureChanged(q) })
-                        v.button("capture_submit", "Add to Inbox", .CaptureSubmit)
+                        v.field("capture_field", cap_label, s.capture_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .CaptureChanged(q) })
+                        v.button("capture_submit", cap_add, .CaptureSubmit)
+                        v.button("capture_target", cap_sw, .ToggleCaptureTarget)
                         v.button("capture_cancel", "Cancel", .ToggleCapture)
                     }
                 }
@@ -1799,6 +2032,8 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         v.button("cmd_backlinks", "Backlinks", .ToggleSplit)
                         v.button("cmd_side_minus", "Sidebar −", .SidebarNarrower)
                         v.button("cmd_side_plus", "Sidebar +", .SidebarWider)
+                        v.button("cmd_find", "Find (Ctrl+F)", .ToggleFind)
+                        v.button("cmd_help", "Keys (F1)", .ToggleHelp)
                         v.button("palette_close", "Close (Esc)", .ClosePalette)
                     }
                     let tmpls: Vec<str> = []
@@ -1858,7 +2093,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                 }
             }
             if s.preview {
-                let outs = outgoing_keys(g.link_idx, s.selected_key())
+                let outs = outgoing_links(g.link_idx, s.selected_key())
                 v.scroll("preview_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 330.0 }, h: .Fill, gap: 4.0, style: side }, |mut v| {
                     v.text("preview_label", "PREVIEW", muted)
                     let pi = 0u64
@@ -1901,8 +2136,9 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         v.text("out_label", "LINKS IN THIS NOTE", muted)
                         let oi = 0u64
                         while oi < outs.len() {
-                            let ostr = std.text.join(["→ ", outs[oi].clone()], "")
-                            v.button("out_${oi}", ostr, .Select(index_of_key(s.notes.view_of(), outs[oi].clone()) ?? 0u64))
+                            let head = if outs[oi].heading.is_empty() { "" } else { std.text.join(["#", outs[oi].heading.clone()], "") }
+                            let ostr = std.text.join(["→ ", outs[oi].key.clone(), head], "")
+                            v.button("out_${oi}", ostr, .OpenLink(outs[oi].key.clone(), outs[oi].heading.clone()))
                             oi += 1u64
                         }
                     }
@@ -1937,7 +2173,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                 v.button("recover", "Recover unsaved buffer (${s.recovery_key})", .ApplyRecovery)
                 v.button("recover_dismiss", "Dismiss", .DismissRecovery)
             }
-            v.text("status_hint", "Ctrl+S save · Ctrl+E preview · Ctrl+P vaults · Ctrl+D daily · Ctrl+[ / ] history", muted)
+            v.text("status_hint", "Ctrl+S save · Ctrl+F find · Ctrl+O quick switch · Ctrl+P palette · Ctrl+D daily · F1 keys", muted)
         }    }
 }
 
@@ -1955,6 +2191,17 @@ pub fn main() -> u8 {
         let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault" }
         let data_dir = local_dir()
         let mut_state = load_state_fast(root)
+        match load_recovery(data_dir.clone()) {
+            .Some(rec) => {
+                mut_state.recovery_key = rec.0
+                mut_state.recovery = rec.1
+            }
+            .None => {}
+        }
+        let st = load_settings(data_dir.clone())
+        st.apply_to(mut mut_state)
+        // Recent vaults: state.json is the source of truth (SCOPE F1.3); older
+        // builds wrote recent.txt, so merge that list in as a fallback.
         let saved = load_recent(data_dir.clone())
         let si = 0u64
         while si < saved.len() {
@@ -1966,15 +2213,6 @@ pub fn main() -> u8 {
         if !mut_state.recent.contains(mut_state.vault_root) {
             mut_state.recent.push(mut_state.vault_root.clone())
         }
-        match load_recovery(data_dir.clone()) {
-            .Some(rec) => {
-                mut_state.recovery_key = rec.0
-                mut_state.recovery = rec.1
-            }
-            .None => {}
-        }
-        let st = load_settings(data_dir.clone())
-        st.apply_to(mut mut_state)
         if !mut_state.last_note.is_empty() {
             match index_of_key(mut_state.notes.view_of(), mut_state.last_note.clone()) {
                 .Some(ix) => apply(mut mut_state, .Select(ix)),
@@ -2011,6 +2249,8 @@ pub fn main() -> u8 {
         while !w.quit {
             let was_editor = w.eph.focus == body_field()
             let was_palette = g.app.palette_open
+            let was_find = w.eph.focus == find_field()
+            let was_rename = w.eph.focus == rename_field()
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let z = 0u64
             while z < 32u64 {
@@ -2050,11 +2290,45 @@ pub fn main() -> u8 {
                     i += 1u64
                 }
             }
+            // Find field: Enter jumps to the next match, Escape closes the bar.
+            if was_find && g.app.find_open && !g.app.palette_open {
+                let i = 0u64
+                while i < 32u64 {
+                    let e = into[i]
+                    if e.kind == 0u32 { break }
+                    if e.kind == ui.engine.EV_KEY && g.app.find_open {
+                        let kk = ui.engine.mac_key(e.a)
+                        let mm = ui.engine.mac_mods(e.mods)
+                        if !mm.cmd && !mm.ctrl && !mm.opt {
+                            if kk is ui.KeyIn.Enter { ui.dispatch_with(mut w, mut g, .FindNext, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                            if kk is ui.KeyIn.Escape { ui.dispatch_with(mut w, mut g, .CloseFind, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                        }
+                    }
+                    i += 1u64
+                }
+            }
+            // Rename field: Enter applies the rename, Escape cancels it.
+            if was_rename && g.app.rename_open {
+                let i = 0u64
+                while i < 32u64 {
+                    let e = into[i]
+                    if e.kind == 0u32 { break }
+                    if e.kind == ui.engine.EV_KEY && g.app.rename_open {
+                        let kk = ui.engine.mac_key(e.a)
+                        let mm = ui.engine.mac_mods(e.mods)
+                        if !mm.cmd && !mm.ctrl && !mm.opt {
+                            if kk is ui.KeyIn.Enter { ui.dispatch_with(mut w, mut g, .RenameSubmit, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                            if kk is ui.KeyIn.Escape { ui.dispatch_with(mut w, mut g, .ClosePalette, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                        }
+                    }
+                    i += 1u64
+                }
+            }
             absorb_click_caret(mut w, mut g)
             process_pending(mut w, mut g)
             if g.refocus {
                 g.refocus = false
-                let target = if g.app.palette_open { search_field() } else { body_field() }
+                let target = refocus_target(g)
                 w.input_with(mut g, .Focus(target), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             }
             let frame_t0 = std.sys.Clock.now()
@@ -2097,7 +2371,7 @@ pub fn main() -> u8 {
             }
             if g.refocus {
                 g.refocus = false
-                let target = if g.app.palette_open { search_field() } else { body_field() }
+                let target = refocus_target(g)
                 w.input_with(mut g, .Focus(target), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             }
         }

@@ -228,3 +228,92 @@ pub fn outline(src: str) -> Vec<OutlineItem> {
     }
     out
 }
+
+// ---- in-note find, search-term extraction and heading link resolution ----
+
+fn byte_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+// First byte offset >= `from` where `query` occurs in `text` (ASCII
+// case-insensitive). With `wrap`, continues from 0 up to `from`.
+pub fn find_ci(text: str, query: str, from: u64, wrap: bool) -> Option<u64> {
+    let ql = query.len()
+    let tl = text.len()
+    if ql == 0u64 || ql > tl { return .None }
+    let last = tl - ql
+    let start = if from > tl { tl } else { from }
+    let i = start
+    while i <= last {
+        let k = 0u64
+        while k < ql && byte_lower(text.byte(i + k)) == byte_lower(query.byte(k)) { k += 1u64 }
+        if k == ql { return .Some(i) }
+        i += 1u64
+    }
+    if wrap && start > 0u64 {
+        let j = 0u64
+        while j <= last && j < start {
+            let k = 0u64
+            while k < ql && byte_lower(text.byte(j + k)) == byte_lower(query.byte(k)) { k += 1u64 }
+            if k == ql { return .Some(j) }
+            j += 1u64
+        }
+    }
+    .None
+}
+
+// Non-overlapping match count for the same case-insensitive search as `find_ci`.
+pub fn count_matches_ci(text: str, query: str) -> u64 {
+    if query.is_empty() { return 0u64 }
+    let ql = query.len()
+    let n = 0u64
+    let pos = 0u64
+    while pos + ql <= text.len() {
+        match find_ci(text, query, pos, false) {
+            .Some(at) => {
+                n += 1u64
+                pos = at + ql
+            }
+            .None => break,
+        }
+    }
+    n
+}
+
+// First plain search term of a query: strips negation, quotes and a `tag:`
+// prefix so opening a palette hit can jump to a representative match.
+pub fn first_search_term(raw: str) -> str {
+    let q = raw.trim().clone()
+    if q.is_empty() { return "" }
+    let e = 0u64
+    while e < q.len() && q.byte(e) != 32u8 && q.byte(e) != 9u8 { e += 1u64 }
+    let tok = q[0u64..e].clone()
+    while tok.starts_with("-") { tok = tok[1u64..tok.len()].clone() }
+    while tok.starts_with("\"") && tok.len() > 0u64 { tok = tok[1u64..tok.len()].clone() }
+    while tok.ends_with("\"") && tok.len() > 0u64 { tok = tok[0u64..tok.len() - 1u64].clone() }
+    if tok.starts_with("tag:") { tok = tok[4u64..tok.len()].clone() }
+    tok
+}
+
+// Byte offset of the heading matching `heading` (case-insensitive, without the
+// leading "#" or any nested "#sub" part), or .None when the note has no such
+// heading. Used by `[[Note#Heading]]` links.
+pub fn heading_offset(src: str, heading: str) -> Option<u64> {
+    let raw = heading.trim().clone()
+    if raw.is_empty() { return .None }
+    let h = raw.clone()
+    while h.starts_with("#") && h.len() > 0u64 { h = h[1u64..h.len()].clone() }
+    let hash = try { h.find("#")? } catch { e => h.len() }
+    let clean = h[0u64..hash].trim().clone()
+    if clean.is_empty() { return .None }
+    let want = ascii_lower(clean.clone()) ?? ""
+    if want.is_empty() { return .None }
+    let ol = outline(src)
+    let i = 0u64
+    while i < ol.len() {
+        let t = ascii_lower(ol[i].text.clone()) ?? ""
+        if t == want { return .Some(ol[i].offset) }
+        i += 1u64
+    }
+    .None
+}
