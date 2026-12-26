@@ -33,7 +33,7 @@ fn bench_note(i: u64) -> str {
         lines.push(std.text.join(["See [[Note-", bench_num(target), "]] and task ", std.text.show(l), " about project ", std.text.show(i % 40)], ""))
         l += 1u64
     }
-    lines.push("- [ ] Open task in note".clone())
+    lines.push("- [ ] Open task in note")
     lines.push(std.text.show(i))
     bench_join(lines)
 }
@@ -93,7 +93,7 @@ pub fn main() -> u8 {
         let full_us = (t1 - t0) / 1000u64 / n
         // Palette frame: palette open with a query over the 401 notes.
         vellum.apply(mut g.app, .TogglePalette)
-        vellum.apply(mut g.app, .SearchChanged("project 7".clone()))
+        vellum.apply(mut g.app, .SearchChanged("project 7"))
         let t2 = std.sys.Clock.now()
         let k2 = 0u64
         while k2 < n {
@@ -109,7 +109,7 @@ pub fn main() -> u8 {
         let t4 = std.sys.Clock.now()
         let k3 = 0u64
         while k3 < m {
-            let _ = vellum.EditorDoc.insert(mut w, mut g.editor, 0u64, "x".clone())
+            let _ = vellum.EditorDoc.insert(mut w, mut g.editor, 0u64, "x")
             let _ = w.step_with(g, mut sh, ui.OutlineText {}, bench_draw)
             k3 += 1u64
         }

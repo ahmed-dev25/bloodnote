@@ -10,9 +10,9 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
 
 @tag("native") test "Enter and Tab accept the top wikilink suggestion instead of inserting newline or moving focus" {
     provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
-        write_note("v", "Welcome", "See [[Kic".clone())?
-        write_note("v", "Kickoff", "target".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Welcome", "See [[Kic")?
+        write_note("v", "Kickoff", "target")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
@@ -45,11 +45,11 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
 
 @tag("native") test "Ctrl+D creates today's daily note when the vault has none and opens it" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Inbox", "inbox".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Inbox", "inbox")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -74,23 +74,23 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
 
 @tag("native") test "quick capture appends a task line to Inbox and reflects it in an open Inbox buffer" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Inbox", "# Inbox\n\n".clone())?
-        write_note("v", "Other", "other".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Inbox", "# Inbox\n\n")?
+        write_note("v", "Other", "other")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
         // select Inbox explicitly (MemFs listing order is not guaranteed)
-        let ix = index_of_key(g.app.notes.view_of(), "Inbox".clone()) ?? 0u64
+        let ix = index_of_key(g.app.notes.view_of(), "Inbox") ?? 0u64
         let _ = ui.dispatch_with(mut w, mut g, .Select(ix), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         process_pending(mut w, mut g)
         let _ = ui.dispatch_with(mut w, mut g, .ToggleCapture, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         assert g.app.capture_open
-        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("buy milk".clone()), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("buy milk"), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         assert g.app.capture_text == "buy milk"
         let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         process_pending(mut w, mut g)
@@ -109,9 +109,9 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
 
 @tag("native") test "tasks overlay state lists open tasks and clicking one jumps to its note" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Alpha", "- [ ] open alpha task\n- [x] done\n".clone())?
-        write_note("v", "Beta", "- [ ] open beta task\n".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Alpha", "- [ ] open alpha task\n- [x] done\n")?
+        write_note("v", "Beta", "- [ ] open beta task\n")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
@@ -140,11 +140,11 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
 
 @tag("native") test "stat probe detects external edits and reloads a clean buffer within one probe" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Note", "v1".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Note", "v1")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -153,7 +153,7 @@ priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
         assert stat_changed(mut g)
         assert !stat_changed(mut g)
         // external edit changes the file length -> probe fires, rescan reloads the clean buffer
-        write_note("v", "Note", "v2 external".clone())?
+        write_note("v", "Note", "v2 external")?
         assert stat_changed(mut g)
         assert !stat_changed(mut g)
         rescan_vault(mut g)

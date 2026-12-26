@@ -4,7 +4,7 @@ namespace vellum
 
 test "replace_line rewrites the chosen 1-based line when the guard matches" {
     let src = "one\ntwo\nthree\n"
-    let r = replace_line(src.clone(), 2u64, "two".clone(), "TWO".clone())
+    let r = replace_line(src.clone(), 2u64, "two", "TWO")
     match r {
         .Some(p) => {
             assert p.0 == "one\nTWO\nthree\n" && p.1 == 2u64
@@ -13,25 +13,25 @@ test "replace_line rewrites the chosen 1-based line when the guard matches" {
     }
     // last line without a trailing newline
     let src2 = "a\nb"
-    match replace_line(src2.clone(), 2u64, "b".clone(), "B!".clone()) {
+    match replace_line(src2, 2u64, "b", "B!") {
         .Some(p) => assert p.0 == "a\nB!",
         .None => assert false,
     }
     // guard text that is not on that line is rejected (file changed under us)
-    assert replace_line(src.clone(), 2u64, "three".clone(), "X".clone()) is .None
+    assert replace_line(src.clone(), 2u64, "three", "X") is .None
     // "-" disables the guard
-    match replace_line(src.clone(), 1u64, "-".clone(), "ONE".clone()) {
+    match replace_line(src.clone(), 1u64, "-", "ONE") {
         .Some(p) => assert p.0 == "ONE\ntwo\nthree\n",
         .None => assert false,
     }
     // out-of-range lines are rejected
-    assert replace_line(src.clone(), 0u64, "-".clone(), "x".clone()) is .None
-    assert replace_line(src.clone(), 4u64, "-".clone(), "x".clone()) is .None
-    assert replace_line(src.clone(), 5u64, "-".clone(), "x".clone()) is .None
-    assert replace_line("".clone(), 1u64, "-".clone(), "x".clone()) is .None
+    assert replace_line(src.clone(), 0u64, "-", "x") is .None
+    assert replace_line(src.clone(), 4u64, "-", "x") is .None
+    assert replace_line(src.clone(), 5u64, "-", "x") is .None
+    assert replace_line("", 1u64, "-", "x") is .None
     // edits a task checkbox on a middle line
     let task = "# Title\n- [ ] do it\n- [ ] later\n"
-    match replace_line(task.clone(), 2u64, "- [ ]".clone(), "- [x] do it".clone()) {
+    match replace_line(task, 2u64, "- [ ]", "- [x] do it") {
         .Some(p) => assert p.0 == "# Title\n- [x] do it\n- [ ] later\n",
         .None => assert false,
     }

@@ -70,7 +70,7 @@ pub fn today_string() -> str needs { std.sys.Clock } {
 
 // "Daily/<date>" key for today's daily note.
 pub fn today_daily_key() -> str needs { std.sys.Clock } {
-    try { daily_key("Daily".clone(), today_string())? } catch { e => "Daily".clone() }
+    try { daily_key("Daily", today_string())? } catch { e => "Daily" }
 }
 
 // True when `key` looks like a daily-note key ("Daily/YYYY-MM-DD").

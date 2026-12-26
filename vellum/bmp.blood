@@ -1,0 +1,71 @@
+namespace vellum
+
+// Minimal uncompressed BMP decoder for previewing local images: 24-bit and
+// 32-bit BI_RGB, bottom-up or top-down. Output is straight-alpha sRGB RGBA8
+// texels ready for `ui.Window.upload_image`. PNG/JPEG/WebP/GIF are not decoded
+// (no image package in the project yet), so the preview shows their labels.
+
+pub struct Bitmap {
+    pub w: u64,
+    pub h: u64,
+    pub rgba: Vec<u8>,
+}
+
+fn bmp_u16(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64)
+}
+
+fn bmp_u32(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64) | (b[at + 2u64].to_u64() << 16u64) | (b[at + 3u64].to_u64() << 24u64)
+}
+
+// True when `bytes` starts with a BMP header the decoder accepts (cheap probe
+// so callers can skip uploading unsupported files).
+pub fn bmp_supported(bytes: [u8]) -> bool {
+    if bytes.len() < 54u64 { return false }
+    if bytes[0u64] != 66u8 || bytes[1u64] != 77u8 { return false }
+    let dib = bmp_u32(bytes, 14u64)
+    if dib < 40u64 || 14u64 + dib > bytes.len() { return false }
+    let bpp = bmp_u16(bytes, 28u64)
+    let compression = bmp_u32(bytes, 30u64)
+    (bpp == 24u64 || bpp == 32u64) && compression == 0u64
+}
+
+pub fn decode_bmp(bytes: [u8]) -> Option<Bitmap> {
+    if !bmp_supported(bytes) { return .None }
+    let data_off = bmp_u32(bytes, 10u64)
+    let w_raw = bmp_u32(bytes, 18u64)
+    let h_raw = bmp_u32(bytes, 22u64)
+    let w0 = if w_raw >= 2147483648u64 { w_raw.to_i64() - 4294967296i64 } else { w_raw.to_i64() }
+    let h0 = if h_raw >= 2147483648u64 { h_raw.to_i64() - 4294967296i64 } else { h_raw.to_i64() }
+    if w0 <= 0i64 || h0 == 0i64 { return .None }
+    let bpp = bmp_u16(bytes, 28u64)
+    let top_down = h0 < 0i64
+    let w = w0.to_u64()
+    let h = (if top_down { -h0 } else { h0 }).to_u64()
+    if w > 4096u64 || h > 4096u64 { return .None }
+    let bytes_per_px = bpp / 8u64
+    let stride = ((w * bpp + 31u64) / 32u64) * 4u64
+    if data_off + stride * h > bytes.len() { return .None }
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    let y = 0u64
+    while y < h {
+        let src_row = if top_down { y } else { h - 1u64 - y }
+        let row = data_off + src_row * stride
+        let x = 0u64
+        while x < w {
+            let p = row + x * bytes_per_px
+            let pb = bytes[p]
+            let pg = bytes[p + 1u64]
+            let pr = bytes[p + 2u64]
+            let pa = if bpp == 32u64 { bytes[p + 3u64] } else { 255u8 }
+            out.push(pr)
+            out.push(pg)
+            out.push(pb)
+            out.push(pa)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    .Some(Bitmap { w: w, h: h, rgba: out })
+}

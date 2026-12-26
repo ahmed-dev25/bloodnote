@@ -22,7 +22,7 @@ fn first_line_of(body: str, max_len: u64) -> str {
         }
         i += 1u64
     }
-    "".clone()
+    ""
 }
 
 // Search hits with a short snippet around the matched phrase/term (or the first
@@ -38,7 +38,7 @@ pub fn search_doc_hits(docs: [NoteDoc], raw: str, limit: u64) -> Vec<DocHit> fai
             let fm = Frontmatter.parse(doc.text)
             let title = derived_title(Frontmatter.title(fm), doc.key)?
             let body = if fm.has { doc.text[fm.body_start..doc.text.len()].clone() } else { doc.text.clone() }
-            let snip = "".clone()
+            let snip = ""
             match q.phrase {
                 .Some(p) => match snippet(body.clone(), p, 40u64)? {
                     .Some(s) => snip = s,
@@ -70,7 +70,7 @@ fn doc_text(docs: [NoteDoc], key: str) -> str {
         if docs[i].key == key { return docs[i].text.clone() }
         i += 1u64
     }
-    "".clone()
+    ""
 }
 
 pub struct BacklinkView {
@@ -140,7 +140,7 @@ fn folder_of(key: str) -> str {
         }
         i += 1u64
     }
-    if found { key[0u64..cut].clone() } else { "".clone() }
+    if found { key[0u64..cut].clone() } else { "" }
 }
 
 fn in_list(items: [str], v: str) -> bool {
@@ -170,7 +170,7 @@ pub fn sidebar_rows(notes: [NoteSummary], collapsed: [str]) -> Vec<SideRow> {
     let r = 0u64
     while r < notes.len() {
         if folder_of(notes[r].key.clone()).is_empty() {
-            out.push(SideRow { kind: .Note, label: notes[r].title.clone(), folder: "".clone(), note_index: r, depth: 0u64 })
+            out.push(SideRow { kind: .Note, label: notes[r].title.clone(), folder: "", note_index: r, depth: 0u64 })
         }
         r += 1u64
     }

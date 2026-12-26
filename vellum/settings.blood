@@ -83,12 +83,12 @@ fn setting_list(raw: str, key: str) -> Vec<str> {
 
 pub fn Settings.parse(raw: str) -> Settings {
     Settings {
-        dark: setting_bool(raw.clone(), "dark".clone(), true)
-        sidebar: setting_bool(raw.clone(), "sidebar".clone(), true)
-        sidebar_w: clamp_sidebar_w(setting_u64(raw.clone(), "sidebar_w".clone(), 220u64))
-        preview: setting_bool(raw.clone(), "preview".clone(), false)
-        split: setting_bool(raw.clone(), "split".clone(), false)
-        collapsed: setting_list(raw, "collapsed".clone()),
+        dark: setting_bool(raw.clone(), "dark", true)
+        sidebar: setting_bool(raw.clone(), "sidebar", true)
+        sidebar_w: clamp_sidebar_w(setting_u64(raw.clone(), "sidebar_w", 220u64))
+        preview: setting_bool(raw.clone(), "preview", false)
+        split: setting_bool(raw.clone(), "split", false)
+        collapsed: setting_list(raw, "collapsed"),
     }
 }
 
@@ -117,13 +117,13 @@ pub fn Settings.apply_to(st: Settings, mut s: AppState) {
 }
 
 pub fn settings_file(dir: str) -> str {
-    if dir.is_empty() { "".clone() } else { std.text.join([dir.clone(), "state.json"], "") }
+    if dir.is_empty() { "" } else { std.text.join([dir.clone(), "state.json"], "") }
 }
 
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
     let p = settings_file(dir.clone())
     if p.is_empty() { return Settings {} }
-    let raw = try { std.sys.Fs.read_text(p)? } catch { e => "".clone() }
+    let raw = try { std.sys.Fs.read_text(p)? } catch { e => "" }
     if raw.is_empty() { return Settings {} }
     Settings.parse(raw)
 }

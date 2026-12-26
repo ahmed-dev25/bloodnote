@@ -105,7 +105,7 @@ pub fn today_tasks(docs: [NoteDoc], today: str) -> Vec<TaskItem> {
 }
 
 pub fn inbox_tasks(docs: [NoteDoc]) -> Vec<TaskItem> {
-    task_items_for(docs, .Some("Inbox".clone()), .None, true)
+    task_items_for(docs, .Some("Inbox"), .None, true)
 }
 
 // Markdown line appended by quick capture.
@@ -115,9 +115,9 @@ pub fn capture_line(text: str) -> str {
 
 // Append captured text to Inbox in memory (docs list) or on disk via vault functions.
 pub fn append_capture(root: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let existing = if note_exists(root.clone(), "Inbox".clone())? { read_note(root.clone(), "Inbox".clone())? } else { "".clone() }
+    let existing = if note_exists(root.clone(), "Inbox")? { read_note(root.clone(), "Inbox")? } else { "" }
     let next = std.text.join([existing, capture_line(text)], "")
-    write_note(root, "Inbox".clone(), next)?
+    write_note(root, "Inbox", next)?
 }
 
 pub fn load_docs(root: str) -> Vec<NoteDoc> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {

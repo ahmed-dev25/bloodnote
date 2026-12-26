@@ -86,7 +86,7 @@ pub fn search(raw: str, limit: u64) -> Vec<SearchHit> needs { sql.Db } fails { s
     let candidates = if limit == 0u64 { 50u64 } else { limit * 4u64 }
     let term = match fts_match_expr(q)? {
         .Some(m) => m,
-        .None => "".clone(),
+        .None => "",
     }
     let rows: Vec<NoteRow> = if term.is_empty() {
         sql.query_as<NoteRow>("SELECT key, title, body FROM notes_fts LIMIT ?", [sql.int(candidates.to_i64())])?

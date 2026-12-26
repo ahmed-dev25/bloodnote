@@ -12,7 +12,7 @@ fn ul_docs() -> Vec<NoteDoc> {
 }
 
 test "search_doc_hits returns title and a snippet around the match" {
-    let hits = search_doc_hits(ul_docs(), "launch".clone(), 10u64)?
+    let hits = search_doc_hits(ul_docs(), "launch", 10u64)?
     assert hits.len() == 3u64
     // every hit carries a snippet that mentions the term
     let i = 0u64
@@ -21,11 +21,11 @@ test "search_doc_hits returns title and a snippet around the match" {
         i += 1u64
     }
     // limit caps the result count
-    assert search_doc_hits(ul_docs(), "launch".clone(), 1u64)?.len() == 1u64
+    assert search_doc_hits(ul_docs(), "launch", 1u64)?.len() == 1u64
     // empty query lists all notes with the first body line as the snippet
-    let all = search_doc_hits(ul_docs(), "".clone(), 10u64)?
+    let all = search_doc_hits(ul_docs(), "", 10u64)?
     assert all.len() == 4u64
-    let k = search_doc_hits(ul_docs(), "Kickoff".clone(), 5u64)?
+    let k = search_doc_hits(ul_docs(), "Kickoff", 5u64)?
     assert k.len() >= 1u64
     let found = hits[0u64].key == "Welcome" || hits[1u64].key == "Welcome" || hits[2u64].key == "Welcome"
     assert found
@@ -34,18 +34,18 @@ test "search_doc_hits returns title and a snippet around the match" {
 test "backlink_views attaches the source line context and outgoing_keys lists targets" {
     let docs = ul_docs()
     let idx = LinkIndex.build(docs.view_of())?
-    let back = backlink_views(idx, docs.view_of(), "Welcome".clone())?
+    let back = backlink_views(idx, docs.view_of(), "Welcome")?
     assert back.len() == 1u64
     assert back[0u64].key == "Projects/Kickoff"
     assert back[0u64].title == "Kickoff"
     assert back[0u64].context == "Plan the launch. See [[Welcome]] and [[Reading|book list]]."
-    let out_w = outgoing_keys(idx, "Welcome".clone())
+    let out_w = outgoing_keys(idx, "Welcome")
     assert out_w.len() == 1u64 && out_w[0u64] == "Projects/Kickoff"
-    let out_k = outgoing_keys(idx, "Projects/Kickoff".clone())
+    let out_k = outgoing_keys(idx, "Projects/Kickoff")
     assert out_k.len() == 2u64 && out_k.contains("Welcome") && out_k.contains("Reading")
-    assert outgoing_keys(idx, "Reading".clone()).len() == 0u64
+    assert outgoing_keys(idx, "Reading").len() == 0u64
     // no inbound links
-    assert backlink_views(idx, docs.view_of(), "Projects/Alpha".clone())?.len() == 0u64
+    assert backlink_views(idx, docs.view_of(), "Projects/Alpha")?.len() == 0u64
 }
 
 test "sidebar_rows groups notes by top-level folder, sorted, collapsible" {
@@ -59,12 +59,12 @@ test "sidebar_rows groups notes by top-level folder, sorted, collapsible" {
     assert rows[3u64].kind is .Note && rows[3u64].depth == 1u64 && rows[3u64].label == "Kickoff"
     assert rows[4u64].kind is .Note && rows[4u64].label == "Alpha"
     // collapsing Projects hides its notes
-    let rows2 = sidebar_rows(notes.view_of(), ["Projects".clone()])
+    let rows2 = sidebar_rows(notes.view_of(), ["Projects"])
     assert rows2.len() == 3u64
     assert rows2[1u64].kind is .Note && rows2[1u64].label == "Reading"
     assert rows2[2u64].kind is .Folder && rows2[2u64].folder == "Projects"
-    assert parent_folder("Projects/Kickoff".clone()) == "Projects"
-    assert parent_folder("Welcome".clone()).is_empty()
+    assert parent_folder("Projects/Kickoff") == "Projects"
+    assert parent_folder("Welcome").is_empty()
 }
 
 test "line_col and count_words" {
@@ -76,7 +76,7 @@ test "line_col and count_words" {
     assert line_col(text, 20u64) == (2u64, 13u64)
     assert line_col(text, 999u64) == (3u64, 1u64)
     assert count_words(text) == 5u64
-    assert count_words("  ".clone()) == 0u64
-    assert count_words("".clone()) == 0u64
-    assert count_words("a\tb\r\nc".clone()) == 3u64
+    assert count_words("  ") == 0u64
+    assert count_words("") == 0u64
+    assert count_words("a\tb\r\nc") == 3u64
 }

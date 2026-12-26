@@ -20,17 +20,17 @@ test "date_from_unix_secs converts known epochs and leap days" {
 }
 
 test "timestamp show text parses nanoseconds and yields the UTC date" {
-    assert timestamp_ns_from_show("Timestamp { ns: 1798243200000000000 }".clone()) == 1798243200000000000i64
-    assert timestamp_ns_from_show("Timestamp { ns: 0 }".clone()) == 0i64
-    assert timestamp_ns_from_show("no digits".clone()) == 0i64
+    assert timestamp_ns_from_show("Timestamp { ns: 1798243200000000000 }") == 1798243200000000000i64
+    assert timestamp_ns_from_show("Timestamp { ns: 0 }") == 0i64
+    assert timestamp_ns_from_show("no digits") == 0i64
     assert date_from_unix_secs(1798243200000000000i64 / 1000000000i64) == "2026-12-26"
 }
 
 test "daily key helpers" {
-    assert is_daily_key("Daily/2026-12-26".clone())
-    assert !is_daily_key("Daily/notes".clone())
-    assert !is_daily_key("Inbox".clone())
-    assert (daily_key("Daily".clone(), "2026-12-26".clone()) ?? "".clone()) == "Daily/2026-12-26"
+    assert is_daily_key("Daily/2026-12-26")
+    assert !is_daily_key("Daily/notes")
+    assert !is_daily_key("Inbox")
+    assert (daily_key("Daily", "2026-12-26") ?? "") == "Daily/2026-12-26"
 }
 
 @tag("native") test "today_string returns a YYYY-MM-DD date and today_daily_key a Daily/ key" {

@@ -24,11 +24,11 @@ Only Vellum has real measurements so far (below). Comparator columns and most in
 
 | Metric | How to measure | Target | Vellum | Obsidian | solomd | Lokus |
 |---|---|---|---:|---:|---:|---:|
-| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.76 MB installer + ~8.1 MB binaries | TBD | TBD | TBD |
+| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.76 MB installer + ~8.1 MB binaries | 382 MB | TBD | TBD |
 | Idle RAM (7-note demo vault) | Working set after 4 s | 35–60 MB | 62.5 MB | TBD | TBD | TBD |
-| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 70.4 MB | TBD | TBD | TBD |
+| Idle RAM (10,000-note vault) | Working set after settle | 35–60 MB | 70.4 MB (single process) | 440.5 MB (sum of 4 processes) | TBD | TBD |
 | Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 922 ms | TBD | TBD | TBD |
-| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,157 ms | TBD | TBD | TBD |
+| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero / Obsidian window title | <150 ms | 1,157 ms | 514 ms | TBD | TBD |
 | Search 10,000 notes (interactive) | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 2,511 ms) | TBD | TBD | TBD |
 | Full frame (sidebar+editor+backlinks) | frame timer | <1 ms | 8.2 ms headless CPU (401 notes, 20k-line note); edit frame 48 ms | TBD | TBD | TBD |
 | Scroll frame, 60,000-line note | frame timer | <1 ms | TBD | TBD | TBD | TBD |
@@ -111,6 +111,29 @@ Run-to-run variance on this laptop is large (identical code measured `files` at 
 | Typing frame: insert one character into the 20,000-line note, then redraw | 48,563 / 48,208 | 48.4 | ~21 |
 
 **Honest reading:** the full frame and palette are ~8 ms each — about 8× over the <1 ms budget — and **typing in a 20,000-line note costs ~48 ms per edit frame** (redrawing 2.1 MB of editor text through layout/shaping on every edit). The palette adds essentially nothing on top of the full frame. This is a real bottleneck for large notes; fixing it needs visible-range editor layout (text virtualization) or upstream `pkg/ui` editor support. Not measured: native GPU present cost, scroll frames, and a 60,000-line note in the editor (the editor was fed a 20,000-line note here; the 60,000-line fixture is used for CLI reads/searches above).
-### Comparators (Obsidian, solomd, Lokus) — not yet measured
+## Measured: 2026-12-26, native in-app timing (`VELLUM_STATS=1`)
 
-No comparator rows are filled in. Measuring them needs the same fixtures opened in each app on the same machine and interactive timings (cold start, keystroke to results, scroll frame) captured by hand; those apps are not installed on the benchmark machine, so no numbers are claimed. When added, record versions, settings (e.g. Obsidian community plugins off, default theme), and publish losses as well as wins.
+Set `VELLUM_STATS=1` and Vellum writes `%LOCALAPPDATA%\Vellum\stats.txt` on exit:
+
+- `first_frame_us` — nanoseconds from just before the first `step_host_with` + `present` to the first presented frame. **Excludes** process start, vault key scan, window creation and theme setup (those are covered by the PowerShell start-to-window numbers above).
+- `avg_step_us` — average `step_host_with` + `present` time over frames that actually presented while the app ran (mostly frames triggered by typed keys; on the 10k vault these were recorded while background note loading was still in progress).
+
+| Run | `first_frame_us` | Presented frames | `avg_step_us` |
+|---|---:|---:|---:|
+| 7-note demo vault, preview pane ON with two 16×16 BMP images, 4 typed characters via posted `WM_CHAR` | 14,870 µs (14.9 ms) | 4 | 29,730 µs (29.7 ms) |
+| 10,000-note vault, panel caches off, 2 typed characters | 182,862 µs (183 ms) | 3 | 128,921 µs (128.9 ms) |
+
+Honest reading: the first frame after the window exists is fast on a small vault (15 ms) but still 183 ms on the 10k vault because the first frame lays out 300 sidebar rows before the background loader has filled titles; typed-frame costs on the 10k vault are inflated by the background loading batch (96 notes read per loop turn) and by one-shot panel construction — these are single-run observations, not medians.
+### Comparators (Obsidian measured; solomd and Lokus not measured)
+
+**Obsidian 1.16.2** (downloaded from the official `obsidianmd/obsidian-releases` GitHub release, installed per-user on the same PC), measured on the **same `vault-10k` fixture** (10,000 notes, warm cache) with `scripts/bench-obsidian.ps1`; raw JSON in `bench/results/obsidian-2026-12-26-DESKTOP-THNRTN1.json`:
+
+| Metric | Vellum | Obsidian 1.16.2 | Notes |
+|---|---:|---:|---|
+| Installed size (program folder, excluding user data) | 2.76 MB installer + 8.1 MB binaries | 382 MB | Obsidian's `%LOCALAPPDATA%\Programs\Obsidian` folder |
+| Start to visible window (10,000-note vault) | 1,157 ms | **514 ms** | Obsidian **wins** this row. Vellum: `Process start → MainWindowHandle`; Obsidian: `Start-Process obsidian://open?path=…` → first process with a non-empty window title, polled every 10 ms. |
+| Working set, 10,000-note vault, settled | 70.4 MB (one process) | 440.5 MB (sum of 4 Electron processes) | Obsidian = sum of `WorkingSet64` over all its processes (4 processes after settle), which counts shared pages per process; not a like-for-like single-process number. |
+| Interactive search, frame times, CLI operations | see sections above | not measured | Would need UI automation / screen-capture timing; not claimed. |
+
+- Obsidian opened the 10k-note vault directly through `obsidian://open?path=...` with its config pointing at the fixture; first launch was a discarded warm-up that created `.obsidian/` inside the fixture (Vellum's scanner ignores it).
+- Not measured: solomd and Lokus (not installed on this machine); no numbers are claimed for them.

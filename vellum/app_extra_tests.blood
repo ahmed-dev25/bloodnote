@@ -31,12 +31,12 @@ test "sidebar width messages widen and narrow within clamped bounds" {
 
 @tag("native") test "gui toggles persist settings into state.json and restore on load" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Note", "x".clone())?
+        write_note("v", "Note", "x")?
         std.sys.Fs.make_dir_all("data")?
-        let s = load_state("v".clone())
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -45,10 +45,10 @@ test "sidebar width messages widen and narrow within clamped bounds" {
         let _ = ui.dispatch_with(mut w, mut g, .TogglePreview, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         let _ = ui.dispatch_with(mut w, mut g, .SidebarWider, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         let _ = ui.dispatch_with(mut w, mut g, .SidebarWider, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
-        let _ = ui.dispatch_with(mut w, mut g, .ToggleFolder("Projects".clone()), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleFolder("Projects"), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         assert !g.app.dark && g.app.preview && g.app.sidebar_w == 260u64
         // the toggles were written to state.json in the data directory
-        let st = load_settings("data".clone())
+        let st = load_settings("data")
         assert !st.dark && st.preview && st.sidebar_w == 260u64
         assert st.collapsed.len() == 1u64 && st.collapsed[0u64] == "Projects"
         // and applying them to a fresh state restores the same UI
@@ -61,14 +61,14 @@ test "sidebar width messages widen and narrow within clamped bounds" {
 @tag("native") test "picker drive message jumps the folder browser to that path" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         std.sys.Fs.make_dir_all("Disk/Inner")?
-        let s = load_state("".clone())
+        let s = load_state("")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, ex_draw)
-        let _ = ui.dispatch_with(mut w, mut g, .PickerDrive("Disk".clone()), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .PickerDrive("Disk"), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
         assert g.app.picker.cwd == "Disk"
         assert g.app.picker.entries.len() == 1u64 && g.app.picker.entries[0u64].name == "Inner"
         // the open picker also fills the drives list from the filesystem
@@ -80,9 +80,9 @@ test "sidebar width messages widen and narrow within clamped bounds" {
 @tag("native") test "folder-stamp watch records a baseline then fires when a folder changes" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         std.sys.Fs.make_dir_all("v/Sub")?
-        write_note("v", "Alpha", "a".clone())?
-        write_note("v/Sub", "Beta", "b".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Alpha", "a")?
+        write_note("v/Sub", "Beta", "b")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
         // first poll records the baseline without firing

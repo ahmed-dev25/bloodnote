@@ -4,7 +4,7 @@ namespace vellum
 // sidebar width clamping and the file helpers on MemFs.
 
 test "settings to_json and parse round-trip every field" {
-    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["Projects".clone(), "Daily".clone()] }
+    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["Projects", "Daily"] }
     let json = st.to_json()
     assert json.starts_with("{") && json.ends_with("}")
     let back = Settings.parse(json)
@@ -21,26 +21,26 @@ test "settings to_json and parse round-trip every field" {
 }
 
 test "settings parse tolerates missing, unknown and malformed fields" {
-    let partial = Settings.parse("{\"dark\": false}".clone())
+    let partial = Settings.parse("{\"dark\": false}")
     assert !partial.dark && partial.sidebar && partial.sidebar_w == 220u64 && !partial.preview
-    let weird = Settings.parse("not json at all".clone())
+    let weird = Settings.parse("not json at all")
     assert weird.dark && weird.sidebar && weird.sidebar_w == 220u64
-    let empty = Settings.parse("".clone())
+    let empty = Settings.parse("")
     assert empty.dark && empty.sidebar
-    let extra = Settings.parse("{\"unknown\": 5, \"sidebar_w\": 999, \"dark\": true}".clone())
+    let extra = Settings.parse("{\"unknown\": 5, \"sidebar_w\": 999, \"dark\": true}")
     assert extra.sidebar_w == 420u64 && extra.dark
-    let tiny = Settings.parse("{\"sidebar_w\": 10}".clone())
+    let tiny = Settings.parse("{\"sidebar_w\": 10}")
     assert tiny.sidebar_w == 160u64
     assert clamp_sidebar_w(0u64) == 160u64 && clamp_sidebar_w(220u64) == 220u64 && clamp_sidebar_w(1000u64) == 420u64
     // folders with spaces or slashes survive
-    let st = Settings { collapsed: ["My Folder".clone(), "a/b".clone()] }
+    let st = Settings { collapsed: ["My Folder", "a/b"] }
     let back = Settings.parse(st.to_json())
     assert back.collapsed.len() == 2u64 && back.collapsed[0u64] == "My Folder" && back.collapsed[1u64] == "a/b"
 }
 
 test "settings apply_to copies every field onto AppState" {
     let s = AppState {}
-    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["X".clone()] }
+    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["X"] }
     st.apply_to(mut s)
     assert !s.dark && !s.sidebar && s.sidebar_w == 300u64 && s.preview && s.split && s.collapsed.len() == 1u64
     let back = settings_of(s)
@@ -51,15 +51,15 @@ test "settings apply_to copies every field onto AppState" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("data")?
         // missing file -> defaults
-        let d = load_settings("data".clone())
+        let d = load_settings("data")
         assert d.dark && d.sidebar && d.sidebar_w == 220u64
-        let s = AppState { dark: false, sidebar: true, sidebar_w: 260u64, preview: true, split: false, collapsed: ["Inbox".clone()] }
-        save_settings("data".clone(), s)
-        let back = load_settings("data".clone())
+        let s = AppState { dark: false, sidebar: true, sidebar_w: 260u64, preview: true, split: false, collapsed: ["Inbox"] }
+        save_settings("data", s)
+        let back = load_settings("data")
         assert !back.dark && back.sidebar && back.sidebar_w == 260u64 && back.preview && !back.split
         assert back.collapsed.len() == 1u64 && back.collapsed[0u64] == "Inbox"
         // an empty data dir is a silent no-op
-        save_settings("".clone(), s)
-        assert load_settings("".clone()).sidebar_w == 220u64
+        save_settings("", s)
+        assert load_settings("").sidebar_w == 220u64
     }
 }

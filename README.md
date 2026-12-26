@@ -4,7 +4,7 @@
 
 Open any folder of Markdown files — or create a new vault anywhere — and get a clean, live-preview notes workspace with `[[wikilinks]]`, backlinks, instant search, daily notes and tasks. No Electron, no Chromium, no WebView2, no account, no cloud, no subscription.
 
-> **Status: native GUI with a real multiline `v.editor` over `ui.SharedDocument` (typing, UAX#29 caret/word stepping, selection, undo/redo, IME commit, 600 ms autosave, crash recovery, Markdown preview pane with clickable task checkboxes, tables and image labels, `[[` link popup completed by click or Enter/Tab), folder browser, rename with `[[link]]` rewrite, two-step delete, grouped collapsible sidebar folders, back/forward history, palette Up/Down/Enter with snippets, backlinks with context lines, outgoing links, scrollable panes, tasks overlay, quick capture, daily-note auto-create, 150 ms open-note stat probe + 250 ms folder-stamp watch, persisted UI settings (`state.json`), drive roots in the folder browser; CLI + sealed MCP; NSIS installer built and verified locally (including the installed GUI); benchmark harness with honest Vellum numbers.** Deferred: GitHub release, SignPath signing, comparator apps (see [`docs/STATUS.md`](docs/STATUS.md) for live status and the remaining gaps). 150/150 tests pass natively on Windows and in Docker.
+> **Status: native GUI with a real multiline `v.editor` over `ui.SharedDocument` (typing, UAX#29 caret/word stepping, selection, undo/redo, IME commit, 600 ms autosave, crash recovery, Markdown preview pane with clickable task checkboxes, tables, image labels and BMP image pixels, `[[` link popup completed by click or Enter/Tab), folder browser, rename with `[[link]]` rewrite, two-step delete, grouped collapsible sidebar folders, back/forward history, palette Up/Down/Enter with snippets, backlinks with context lines, outgoing links, scrollable panes, tasks overlay, quick capture, daily-note auto-create, 150 ms open-note stat probe + 250 ms folder-stamp watch, persisted UI settings (`state.json`), drive roots in the folder browser; CLI + sealed MCP; NSIS installer built and verified locally (including the installed GUI); benchmark harness with honest Vellum numbers.** Deferred: GitHub release, SignPath signing, comparator apps (see [`docs/STATUS.md`](docs/STATUS.md) for live status and the remaining gaps). 152/152 tests pass natively on Windows and in Docker.
 
 ---
 
@@ -96,7 +96,7 @@ pwsh -File scripts/test-docker.ps1                # native test suite in Linux D
 
 - The NSIS installer needs [NSIS 3](https://nsis.sourceforge.io/) (`makensis.exe`, e.g. `winget install NSIS.NSIS`). Without it `package.ps1` still builds signed/unsigned binaries and checksums and reports the installer as skipped (`-RequireInstaller` makes that fatal, as the release workflow does).
 - Signing is free via **SignPath Foundation** for open source; the `Release` workflow submits the binaries and the installer to SignPath when the repository contains `SIGNPATH_API_TOKEN` and the `SIGNPATH_*` variables, otherwise it publishes an **unsigned development build** pre-release. No paid certificate is required.
-- Measured numbers and methodology live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md); raw JSON in `bench/results/`.
+- Measured numbers and methodology (CLI, GUI startup/RAM, in-app frame bench, and Obsidian 1.16.2 on the same 10k-note fixture via `scripts/bench-obsidian.ps1`) live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md); raw JSON in `bench/results/`.
 
 ## Testing
 

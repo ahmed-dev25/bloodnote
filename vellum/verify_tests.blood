@@ -16,7 +16,7 @@ fn rewrite_property_ok(prefix_raw: str, suffix_raw: str) -> bool {
     let (text, n) = r
     if n != 3u64 { return false }
     if text != std.text.join([prefix.clone(), " [[Bar]] mid [[Notes/Bar|a]] [[Bar#H]] end ", suffix.clone()], "") { return false }
-    let notes: Vec<NoteDoc> = [NoteDoc { key: "Notes/Bar", text: text.clone() }, NoteDoc { key: "Other", text: "no links here".clone() }]
+    let notes: Vec<NoteDoc> = [NoteDoc { key: "Notes/Bar", text: text.clone() }, NoteDoc { key: "Other", text: "no links here" }]
     let idx = LinkIndex.build(notes.view_of()) ?? LinkIndex { edges: [], unresolved: 0u64 }
     if idx.unresolved != 0u64 { return false }
     if idx.edges.len() != 3u64 { return false }

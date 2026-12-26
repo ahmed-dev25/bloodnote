@@ -44,7 +44,7 @@ fn resolve_with(target: str, keys: [str], low_keys: [str], exact: std.Map<str, s
     let low_needle = ascii_lower(normalize_key(target)?)?
     if low_needle.is_empty() { return .None }
     if exact.contains(low_needle.clone()) {
-        return .Some(exact.get(low_needle.clone()) ?? "".clone())
+        return .Some(exact.get(low_needle.clone()) ?? "")
     }
     // file name part of the target
     let slash = 0u64
@@ -60,7 +60,7 @@ fn resolve_with(target: str, keys: [str], low_keys: [str], exact: std.Map<str, s
     let name = if has_slash { low_needle[slash + 1u64..low_needle.len()].clone() } else { low_needle.clone() }
     if name.is_empty() { return .None }
     if !by_name.contains(name.clone()) { return .None }
-    let best_key = by_name.get(name.clone()) ?? "".clone()
+    let best_key = by_name.get(name.clone()) ?? ""
     if !has_slash { return .Some(best_key) }
     // qualified target: the best candidate must end with "/" + target on a boundary
     if best_key.len() > low_needle.len() && best_key.ends_with(low_needle.clone()) && best_key.byte(best_key.len() - low_needle.len() - 1u64) == 47u8 {
@@ -68,7 +68,7 @@ fn resolve_with(target: str, keys: [str], low_keys: [str], exact: std.Map<str, s
     }
     // a shorter same-named key beat the suffix match; scan same-named keys for the best suffix match
     let best: Option<str> = .None
-    let best_low = "".clone()
+    let best_low = ""
     let best_len = 0u64
     let i = 0u64
     while i < keys.len() {
@@ -109,7 +109,7 @@ pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
         if !by_name.contains(name.clone()) {
             by_name.insert(name, key.clone())
         } else {
-            let prev = by_name.get(name.clone()) ?? "".clone()
+            let prev = by_name.get(name.clone()) ?? ""
             let prev_low = ascii_lower(prev.clone())?
             if key.len() < prev.len() || (key.len() == prev.len() && low < prev_low) {
                 by_name.insert(name, key.clone())
@@ -195,23 +195,23 @@ fn replacement_target(raw: str, new_key: str, keys: [str]) -> str fails { std.Ma
 
 fn build_link_replacement(link: wikilink.WikiLink, new_key: str, keys: [str]) -> str fails { std.Malformed } {
     let parts: Vec<str> = []
-    parts.push("[[".clone())
+    parts.push("[[")
     parts.push(replacement_target(link.target, new_key, keys)?)
     match link.heading {
         .Some(h) => {
-            parts.push("#".clone())
+            parts.push("#")
             parts.push(h.clone())
         }
         .None => {}
     }
     match link.alias {
         .Some(a) => {
-            parts.push("|".clone())
+            parts.push("|")
             parts.push(a.clone())
         }
         .None => {}
     }
-    parts.push("]]".clone())
+    parts.push("]]")
     std.text.join(parts, "")
 }
 

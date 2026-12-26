@@ -36,7 +36,7 @@ test "join_dir and recent entries build paths and labels" {
         std.sys.Fs.make_dir_all("root/Beta")?
         std.sys.Fs.make_dir_all("root/.obsidian")?
         std.sys.Fs.write_atomic("root/note.md", std.bytes.of_str("x").view_of())?
-        let p = Picker.open("root".clone())
+        let p = Picker.open("root")
         assert p.cwd == "root"
         assert p.entries.len() == 2u64
         let n0 = p.entries[0u64].name.clone()
@@ -57,11 +57,11 @@ test "join_dir and recent entries build paths and labels" {
         p.up()
         assert p.cwd == "root" && p.status == "already at root"
         // jump to a typed path
-        p.jump("root/Beta".clone())
+        p.jump("root/Beta")
         assert p.cwd == "root/Beta"
         p.enter(5u64)
         assert p.cwd == "root/Beta"
-        let empty = Picker.open("".clone())
+        let empty = Picker.open("")
         assert empty.status == "type a folder path"
     }
 }

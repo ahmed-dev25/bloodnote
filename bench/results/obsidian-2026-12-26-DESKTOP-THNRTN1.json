@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-26",
+  "app": "Obsidian",
+  "version": "1.16.2.0",
+  "kind": "obsidian-gui-benchmark",
+  "fixture": "C:\\Users\\Ahmed\\Documents\\OpenCode\\vellum\\bench\\fixtures\\vault-10k",
+  "installed_mb": 382.0,
+  "start_to_window_runs_ms": [
+    514.0,
+    517.0,
+    502.0
+  ],
+  "start_to_window_median_ms": 514.0,
+  "working_set_sum_runs_mb": [
+    440.5,
+    455.6,
+    435.6
+  ],
+  "working_set_sum_median_mb": 440.5,
+  "settle_seconds": 12,
+  "methodology": "Start-Process Obsidian.exe obsidian://open?path=<vault>; poll every 10 ms for an Obsidian process with a non-empty MainWindowTitle; RAM is the sum of WorkingSet64 over all Obsidian processes (Electron multi-process, shared pages counted per process) after 12 s; warm vault cache from a prior launch. PowerShell harness: scripts/bench-obsidian.ps1."
+}

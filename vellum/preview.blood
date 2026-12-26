@@ -24,9 +24,12 @@ pub enum BlockKind {
 }
 
 pub struct PreviewLine {
-    pub kind: BlockKind,
+    pub kind: BlockKind
     pub text: str
-    pub line: u64,
+    pub line: u64
+    // Local asset reference for Image lines: the wiki-embed target (`![[pic.png]]`)
+    // or the markdown URL (`![alt](img/pic.png)`); empty for other kinds.
+    pub asset: str = "",
 }
 
 fn wikilink_label(inner: str) -> str {
@@ -79,7 +82,7 @@ fn image_label(t: str) -> Option<str> {
     if t.starts_with("![") && t.ends_with(")") {
         let mid = try { t.find("](")? } catch { e => t.len() }
         if mid < t.len() && mid >= 2u64 {
-            let alt = if mid > 2u64 { t[2u64..mid].trim().clone() } else { "".clone() }
+            let alt = if mid > 2u64 { t[2u64..mid].trim().clone() } else { "" }
             if !alt.is_empty() { return .Some(alt) }
             let url = t[mid + 2u64..t.len() - 1u64].trim().clone()
             if !url.is_empty() { return .Some(url) }
@@ -108,8 +111,25 @@ fn table_row_text(t: str) -> str {
         }
         i += 1u64
     }
-    if all_sep && cells.len() > 0u64 { return "".clone() }
+    if all_sep && cells.len() > 0u64 { return "" }
     std.text.join(cells, "  │  ")
+}
+
+// Local asset reference for an image line ("" when not an image).
+fn image_asset(t: str) -> str {
+    if t.starts_with("![[") && t.ends_with("]]") && t.len() > 5u64 {
+        let inner = t[3u64..t.len() - 2u64].trim().clone()
+        let bar = try { inner.find("|")? } catch { e => inner.len() }
+        if bar < inner.len() { return inner[0u64..bar].trim().clone() }
+        return inner
+    }
+    if t.starts_with("![") && t.ends_with(")") {
+        let mid = try { t.find("](")? } catch { e => t.len() }
+        if mid < t.len() && mid >= 2u64 {
+            return t[mid + 2u64..t.len() - 1u64].trim().clone()
+        }
+    }
+    ""
 }
 
 fn heading_level(t: str) -> u64 {
@@ -150,7 +170,7 @@ pub fn render_markdown(src: str, limit: u64) -> Vec<PreviewLine> {
         } else if t.is_empty() {
             // blank lines only separate blocks in the source
         } else if image_label(t.clone()) is .Some(label) {
-            out.push(PreviewLine { kind: .Image, text: inline_plain(label), line: base_line + i })
+            out.push(PreviewLine { kind: .Image, text: inline_plain(label), line: base_line + i, asset: image_asset(t.clone()) })
         } else if t.starts_with("|") {
             let row = table_row_text(t.clone())
             if !row.is_empty() {
@@ -161,7 +181,7 @@ pub fn render_markdown(src: str, limit: u64) -> Vec<PreviewLine> {
             let kind = if hl == 1u64 { BlockKind.H1 } else if hl == 2u64 { BlockKind.H2 } else { BlockKind.H3 }
             out.push(PreviewLine { kind: kind, text: inline_plain(t[hl + 1u64..t.len()].trim().clone()), line: base_line + i })
         } else if t == "---" || t == "***" || t == "___" {
-            out.push(PreviewLine { kind: .Rule, text: "".clone(), line: base_line + i })
+            out.push(PreviewLine { kind: .Rule, text: "", line: base_line + i })
         } else if t.starts_with("- [ ] ") || t.starts_with("* [ ] ") {
             out.push(PreviewLine { kind: .TaskOpen, text: inline_plain(t[6u64..t.len()].trim().clone()), line: base_line + i })
         } else if t.starts_with("- [x] ") || t.starts_with("- [X] ") || t.starts_with("* [x] ") || t.starts_with("* [X] ") {
@@ -185,7 +205,7 @@ pub fn preview_text(line: PreviewLine) -> str {
         .TaskDone => std.text.join(["[x]  ", line.text.clone()], ""),
         .Bullet => std.text.join(["•  ", line.text.clone()], ""),
         .Quote => std.text.join(["│  ", line.text.clone()], ""),
-        .Rule => "────────────────────".clone(),
+        .Rule => "────────────────────",
         .Code => std.text.join(["    ", line.text.clone()], ""),
         .Image => std.text.join(["[image] ", line.text.clone()], ""),
         .TableRow => line.text.clone(),

@@ -1,0 +1,122 @@
+namespace vellum
+
+// Tests for the small uncompressed BMP decoder used by the preview pane.
+
+fn bmp_put_u16(mut b: std.bytes.Bytes, v: u64) {
+    b.push_byte((v & 255u64).to_u8())
+    b.push_byte(((v >> 8u64) & 255u64).to_u8())
+}
+
+fn bmp_put_u32(mut b: std.bytes.Bytes, v: u64) {
+    b.push_byte((v & 255u64).to_u8())
+    b.push_byte(((v >> 8u64) & 255u64).to_u8())
+    b.push_byte(((v >> 16u64) & 255u64).to_u8())
+    b.push_byte(((v >> 24u64) & 255u64).to_u8())
+}
+
+// Writes a 40-byte BITMAPINFOHEADER (bpp 24 or 32, BI_RGB).
+fn bmp_put_dib(mut b: std.bytes.Bytes, w: u64, h: u64, bpp: u64) {
+    bmp_put_u32(mut b, 40u64)
+    bmp_put_u32(mut b, w)
+    bmp_put_u32(mut b, h)
+    bmp_put_u16(mut b, 1u64)
+    bmp_put_u16(mut b, bpp)
+    bmp_put_u32(mut b, 0u64) // BI_RGB
+    bmp_put_u32(mut b, 0u64) // image size
+    bmp_put_u32(mut b, 0u64) // x ppm
+    bmp_put_u32(mut b, 0u64) // y ppm
+    bmp_put_u32(mut b, 0u64) // colors used
+    bmp_put_u32(mut b, 0u64) // colors important
+}
+
+fn bmp_put_file_header(mut b: std.bytes.Bytes, file_size: u64) {
+    b.push_byte(66u8)
+    b.push_byte(77u8)
+    bmp_put_u32(mut b, file_size)
+    bmp_put_u32(mut b, 0u64)
+    bmp_put_u32(mut b, 54u64) // pixel data offset
+}
+
+// 1x2 bottom-up 24-bit BMP: bottom row is red (BGR 0,0,255), top row is blue (255,0,0).
+fn bmp_sample_24() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    bmp_put_file_header(mut b, 70u64)
+    bmp_put_dib(mut b, 1u64, 2u64, 24u64)
+    // bottom row first: red in BGR = 0,0,255 + pad
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_byte(255u8)
+    b.push_byte(0u8)
+    // top row: blue = 255,0,0 + pad
+    b.push_byte(255u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.into_vec()
+}
+
+// 2x2 top-down 32-bit BMP (negative height written as u32 two's complement).
+fn bmp_sample_32_top_down() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    bmp_put_file_header(mut b, 70u64)
+    bmp_put_dib(mut b, 2u64, 0xFFFFFFFEu64, 32u64)
+    // two pixels per row, BGR(A): (10,20,30,40) and (50,60,70,80)
+    b.push_byte(10u8)
+    b.push_byte(20u8)
+    b.push_byte(30u8)
+    b.push_byte(40u8)
+    b.push_byte(50u8)
+    b.push_byte(60u8)
+    b.push_byte(70u8)
+    b.push_byte(80u8)
+    b.push_byte(10u8)
+    b.push_byte(20u8)
+    b.push_byte(30u8)
+    b.push_byte(40u8)
+    b.push_byte(50u8)
+    b.push_byte(60u8)
+    b.push_byte(70u8)
+    b.push_byte(80u8)
+    b.into_vec()
+}
+
+test "decode_bmp decodes a 24-bit bottom-up bitmap to top-down RGBA" {
+    let bytes = bmp_sample_24()
+    assert bytes.len() == 62u64
+    assert bmp_supported(bytes.view_of())
+    match decode_bmp(bytes.view_of()) {
+        .Some(bm) => {
+            assert bm.w == 1u64 && bm.h == 2u64 && bm.rgba.len() == 8u64
+            // top output row is the blue top row: r=0 g=0 b=255 a=255
+            assert bm.rgba[0u64] == 0u8 && bm.rgba[1u64] == 0u8 && bm.rgba[2u64] == 255u8 && bm.rgba[3u64] == 255u8
+            // bottom output row is the red bottom row: r=255 g=0 b=0 a=255
+            assert bm.rgba[4u64] == 255u8 && bm.rgba[5u64] == 0u8 && bm.rgba[6u64] == 0u8 && bm.rgba[7u64] == 255u8
+        }
+        .None => assert false,
+    }
+}
+
+test "decode_bmp supports 32-bit top-down bitmaps and rejects unsupported input" {
+    let bytes = bmp_sample_32_top_down()
+    assert bytes.len() == 70u64
+    match decode_bmp(bytes.view_of()) {
+        .Some(bm) => {
+            assert bm.w == 2u64 && bm.h == 2u64 && bm.rgba.len() == 16u64
+            // first output pixel is red=30, green=20, blue=10, alpha=40
+            assert bm.rgba[0u64] == 30u8 && bm.rgba[1u64] == 20u8 && bm.rgba[2u64] == 10u8 && bm.rgba[3u64] == 40u8
+            // second pixel of the first row: red=70, green=60, blue=50, alpha=80
+            assert bm.rgba[4u64] == 70u8 && bm.rgba[5u64] == 60u8 && bm.rgba[6u64] == 50u8 && bm.rgba[7u64] == 80u8
+            // second row repeats the same two pixels
+            assert bm.rgba[8u64] == 30u8 && bm.rgba[12u64] == 70u8 && bm.rgba[15u64] == 80u8
+        }
+        .None => assert false,
+    }
+    // bad magic / PNG-like header / truncated input are rejected
+    let junk = std.bytes.of_str("not a bitmap")
+    assert !bmp_supported(junk.view_of())
+    let png = std.bytes.of_str("PNG-NOT-A-BITMAP-000000000000000000000000000000000000000000000000000000")
+    assert decode_bmp(png.view_of()) is .None && !bmp_supported(png.view_of())
+    let full = bmp_sample_24()
+    let short = full.slice(0u64, 40u64)
+    assert !bmp_supported(short.view_of())
+}

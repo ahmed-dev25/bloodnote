@@ -16,7 +16,7 @@ pub struct DirStamp {
 // with the vault root.
 pub fn note_folders(root: str, keys: [str]) -> Vec<str> {
     let out: Vec<str> = []
-    let r = if root.is_empty() { ".".clone() } else { root.clone() }
+    let r = if root.is_empty() { "." } else { root.clone() }
     out.push(r.clone())
     let i = 0u64
     while i < keys.len() {

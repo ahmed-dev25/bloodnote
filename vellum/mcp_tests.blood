@@ -57,7 +57,7 @@ namespace vellum
         assert r2.contains("open one") && !r2.contains("future") && r2.contains("plain task")
         let r3 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"daily_note\",\"arguments\":{\"date\":\"2026-12-26\"}}}")?
         assert r3.contains("Daily/2026-12-26")
-        assert note_exists("v".clone(), "Daily/2026-12-26".clone())?
+        assert note_exists("v", "Daily/2026-12-26")?
         let r4 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"daily_note\",\"arguments\":{}}}")?
         assert r4.contains("\"error\"")
     }

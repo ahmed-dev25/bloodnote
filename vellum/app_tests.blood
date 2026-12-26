@@ -69,7 +69,7 @@ test "open daily selects the Daily note and closes palette" {
 
 test "search changed updates query and palette results filter docs" {
     let s = open_state("v", "demo", app_docs())?
-    apply(mut s, .SearchChanged("Plan".clone()))
+    apply(mut s, .SearchChanged("Plan"))
     assert s.query == "Plan"
     let hits = search_docs(s.docs.view_of(), s.query.clone())?
     assert hits.len() == 1u64 && hits[0u64].key == "Projects/Kickoff"
@@ -97,16 +97,16 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
 @tag("native") test "sync turn detects edits, arms autosave, saves atomically and clears recovery" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         write_note("v", "Welcome", "hello\n")?
-        let s = load_state("v".clone())
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, gui_draw_fn)
         w.input_with(mut g, .Focus(body_field()), gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
-        assert EditorDoc.insert(mut w, mut g.editor, 5u64, " edited".clone()) is .Some(_)
+        assert EditorDoc.insert(mut w, mut g.editor, 5u64, " edited") is .Some(_)
         // no save before the debounce elapses
         sync_turn(mut g, 1000u64)
         assert g.app.dirty && g.app.body == "hello edited\n"
@@ -128,22 +128,22 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         write_note("v", "One", "one\n")?
         write_note("v", "Two", "two\n")?
-        let s = load_state("v".clone())
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, gui_draw_fn)
         w.input_with(mut g, .Focus(body_field()), gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
-        let _ = EditorDoc.insert(mut w, mut g.editor, 3u64, "!".clone())
+        let _ = EditorDoc.insert(mut w, mut g.editor, 3u64, "!")
         // Ctrl+S through the message path
         let _ = ui.dispatch_with(mut w, mut g, .Save, gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
         assert g.app.status == "saved"
         assert read_note("v", "One")? == "one!\n"
         // edit again, then switch note: the edit is flushed to disk before loading Two
-        let _ = EditorDoc.insert(mut w, mut g.editor, 4u64, "?".clone())
+        let _ = EditorDoc.insert(mut w, mut g.editor, 4u64, "?")
         let _ = ui.dispatch_with(mut w, mut g, .Select(1u64), gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
         assert read_note("v", "One")? == "one!?\n"
         assert g.app.selected_key() == "Two"
@@ -157,11 +157,11 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
 
 @tag("native") test "editing keys: typing, enter, backspace, arrows and undo drive the shared document" {
     provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
-        write_note("v", "Note", "ab\ncd".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Note", "ab\ncd")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -204,14 +204,14 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         std.sys.Fs.make_dir_all("parent/ChildVault/Notes")?
         write_note("parent/ChildVault", "Notes/Hello", "child body")?
-        let s = load_state("parent".clone())
-        s.picker = Picker.open("parent".clone())
+        let s = load_state("parent")
+        s.picker = Picker.open("parent")
         assert s.picker.entries.len() == 1u64 && s.picker.entries[0u64].name == "ChildVault"
         s.picker.enter(0u64)
         assert !s.picker.cwd.is_empty()
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -234,7 +234,7 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         process_pending(mut w, mut g)
         assert g.app.selected_key() == "Notes/Untitled 1"
         // create a brand-new vault in a fresh folder
-        g.app.vault_input = "fresh/vault".clone()
+        g.app.vault_input = "fresh/vault"
         let _ = ui.dispatch_with(mut w, mut g, .NewVaultHere, gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
         process_pending(mut w, mut g)
         assert g.app.vault_root == "fresh/vault"
@@ -245,12 +245,12 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
 
 @tag("native") test "link completion popup and task toggle are wired through Gui state" {
     provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
-        write_note("v", "Welcome", "# W\nSee [[Kic\n- [ ] open task\n".clone())?
-        write_note("v", "Kickoff", "target".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Welcome", "# W\nSee [[Kic\n- [ ] open task\n")?
+        write_note("v", "Kickoff", "target")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -280,17 +280,17 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
 
 @tag("native") test "external change reloads a clean buffer and keeps a dirty one" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        write_note("v", "Note", "v1".clone())?
-        let s = load_state("v".clone())
+        write_note("v", "Note", "v1")?
+        let s = load_state("v")
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, gui_draw_fn)
         // external edit while the buffer is clean -> reloaded
-        write_note("v", "Note", "v2 from outside".clone())?
+        write_note("v", "Note", "v2 from outside")?
         rescan_vault(mut g)
         assert g.app.status == "reloaded from disk"
         assert g.app.saved_text == "v2 from outside"
@@ -300,9 +300,9 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         assert !g.app.dirty
         // dirty buffer: external edit is not applied, status reports it
         w.input_with(mut g, .Focus(body_field()), gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
-        let _ = EditorDoc.insert(mut w, mut g.editor, 0u64, "local ".clone())
+        let _ = EditorDoc.insert(mut w, mut g.editor, 0u64, "local ")
         sync_turn(mut g, 2000u64)
-        write_note("v", "Note", "v3 from outside".clone())?
+        write_note("v", "Note", "v3 from outside")?
         rescan_vault(mut g)
         assert g.app.status == "external change on disk (buffer kept)"
         assert g.editor.text() == "local v2 from outside"
@@ -316,23 +316,23 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
 
 @tag("native") test "recovery snapshot is written while dirty and offered on next launch" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        clear_recovery("data".clone())
-        write_note("v", "Note", "on disk".clone())?
-        let r = load_recovery("data".clone())
+        clear_recovery("data")
+        write_note("v", "Note", "on disk")?
+        let r = load_recovery("data")
         assert r is .None
-        write_recovery("data".clone(), "Note".clone(), "unsaved buffer text".clone())
-        match load_recovery("data".clone()) {
+        write_recovery("data", "Note", "unsaved buffer text")
+        match load_recovery("data") {
             .Some(pair) => {
                 assert pair.0 == "Note" && pair.1 == "unsaved buffer text"
             }
             .None => assert false,
         }
-        clear_recovery("data".clone())
-        assert load_recovery("data".clone()) is .None
+        clear_recovery("data")
+        assert load_recovery("data") is .None
         // ApplyRecovery loads the recovery text into the buffer without touching disk yet
-        write_recovery("data".clone(), "Note".clone(), "recovered edit".clone())
-        let s = load_state("v".clone())
-        match load_recovery("data".clone()) {
+        write_recovery("data", "Note", "recovered edit")
+        let s = load_state("v")
+        match load_recovery("data") {
             .Some(pair) => {
                 s.recovery_key = pair.0
                 s.recovery = pair.1
@@ -341,7 +341,7 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         }
         let .Some(g0) = Gui.open(s) else { assert false; return }
         let g = g0
-        g.data_dir = "data".clone()
+        g.data_dir = "data"
         let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let sh = ui.Window.headless(.Dark)
@@ -355,16 +355,16 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         assert g.app.dirty
         sync_turn(mut g, 1600u64)
         assert read_note("v", "Note")? == "recovered edit"
-        assert load_recovery("data".clone()) is .None
+        assert load_recovery("data") is .None
     }
 }
 
 @tag("native") test "recent vaults persist through load_recent and save_recent" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
-        clear_recovery("data".clone())
-        let recs: Vec<str> = ["C:\\one".clone(), "C:\\two".clone()]
-        save_recent("data".clone(), recs.view_of())
-        let r = load_recent("data".clone())
+        clear_recovery("data")
+        let recs: Vec<str> = ["C:\\one", "C:\\two"]
+        save_recent("data", recs.view_of())
+        let r = load_recent("data")
         assert r.len() == 2u64 && r[0u64] == "C:\\one" && r[1u64] == "C:\\two"
     }
 }
@@ -382,15 +382,15 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
     let s2 = open_state("v", "demo", app_docs())?
     let .Some(g2a) = Gui.open(s2) else { assert false; return }
     let g2 = g2a
-    g2.data_dir = "data".clone()
+    g2.data_dir = "data"
     apply(mut g2.app, .ToggleTheme)
     apply(mut g2.app, .ToggleSplit)
     apply(mut g2.app, .TogglePalette)
     apply(mut g2.app, .OpenPicker)
     apply(mut g2.app, .TogglePreview)
-    g2.app.picker = Picker { cwd: "C:\\vault".clone(), entries: [PickerEntry { name: "Notes".clone(), path: "C:\\vault\\Notes".clone() }], status: "".clone() }
-    g2.app.recovery = "recovered".clone()
-    g2.app.recovery_key = "Welcome".clone()
+    g2.app.picker = Picker { cwd: "C:\\vault", entries: [PickerEntry { name: "Notes", path: "C:\\vault\\Notes" }], status: "" }
+    g2.app.recovery = "recovered"
+    g2.app.recovery_key = "Welcome"
     g2.preview = render_markdown(g2.app.body.clone(), 50u64)
     g2.preview_rev = g2.editor.rev()
     let w2 = ui.Scene.open_in<Msg>(17u64, 64u64, 1100.0, 720.0)

@@ -139,7 +139,75 @@ pub struct Gui {
     pub last_tasks_ms: u64 = 0u64
     pub dir_stamps: Vec<DirStamp> = []
     pub dir_watch_ok: bool = false
-    pub drives: Vec<PickerEntry> = [],
+    pub drives: Vec<PickerEntry> = []
+    pub images: Vec<ImgEntry> = []
+    pub started_ns: u64 = 0u64
+    pub first_frame_us: u64 = 0u64
+    pub frame_count: u64 = 0u64
+    pub step_ns_total: u64 = 0u64,
+}
+
+// One decoded preview image (BMP): uploaded texture id and display size in points.
+pub struct ImgEntry {
+    pub asset: str
+    pub id: ui.ImageId
+    pub status: u8
+    pub dw: f32
+    pub dh: f32,
+}
+
+pub fn image_index(images: [ImgEntry], asset: str) -> Option<u64> {
+    let i = 0u64
+    while i < images.len() {
+        if images[i].asset == asset { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+// Decodes and uploads BMP images referenced by the current preview (max 12 per
+// session, 16 MB each). Unsupported formats are remembered as failed and shown
+// as a text label. Called from the main loop once per frame while preview is on.
+pub fn load_preview_images(mut g: Gui, mut sh: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
+    if !g.app.preview || g.images.len() >= 12u64 || g.app.vault_root.is_empty() { return }
+    let folder = parent_folder(g.app.selected_key())
+    let root = g.app.vault_root.clone()
+    let i = 0u64
+    while i < g.preview.len() && g.images.len() < 12u64 {
+        let line = g.preview[i]
+        i += 1u64
+        if line.kind is .Image && !line.asset.is_empty() && image_index(g.images.view_of(), line.asset.clone()) is .None {
+            let asset = line.asset.clone()
+            let dir = if folder.is_empty() { root.clone() } else { join_dir(root.clone(), folder.clone()) }
+            let cand1 = join_dir(dir.clone(), asset.clone())
+            let cand2 = join_dir(root.clone(), asset.clone())
+            let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(cand1.clone())?) } catch { e => .None }
+            let bytes2: Option<Vec<u8>> = match bytes {
+                .Some(_) => .None,
+                .None => try { .Some(std.sys.Fs.read(cand2.clone())?) } catch { e => .None },
+            }
+            let data: Option<Vec<u8>> = match bytes {
+                .Some(v) => .Some(v),
+                .None => bytes2,
+            }
+            let bm: Option<Bitmap> = match data {
+                .Some(v) => {
+                    if v.len() > 16000000u64 { .None } else { decode_bmp(v.view_of()) }
+                }
+                .None => .None,
+            }
+            match bm {
+                .Some(b) => {
+                    let wf = b.w.to_f32()
+                    let hf = b.h.to_f32()
+                    let scale = if hf / wf * 280.0 > 360.0 { 360.0 / hf } else { 280.0 / wf }
+                    let id = sh.upload_image(b.rgba.view_of(), b.w, b.h)
+                    g.images.push(ImgEntry { asset: asset, id: id, status: 1u8, dw: wf * scale, dh: hf * scale })
+                }
+                .None => g.images.push(ImgEntry { asset: asset, id: ui.ImageId.none(), status: 2u8, dw: 0.0, dh: 0.0 }),
+            }
+        }
+    }
 }
 
 // Full key path of the `v.editor` call in gui_draw:
@@ -182,7 +250,7 @@ pub fn note_text_for(docs: [NoteDoc], key: str) -> str {
         if docs[k].key == key { return docs[k].text.clone() }
         k += 1u64
     }
-    "".clone()
+    ""
 }
 
 pub fn note_keys(notes: [NoteSummary]) -> Vec<str> {
@@ -208,12 +276,12 @@ pub fn AppState.note_count(s: AppState) -> u64 {
 }
 
 pub fn AppState.selected_key(s: AppState) -> str {
-    if s.notes.is_empty() { return "".clone() }
+    if s.notes.is_empty() { return "" }
     s.notes[s.selected % s.notes.len()].key.clone()
 }
 
 pub fn AppState.selected_title(s: AppState) -> str {
-    if s.notes.is_empty() { return "Empty vault".clone() }
+    if s.notes.is_empty() { return "Empty vault" }
     s.notes[s.selected % s.notes.len()].title.clone()
 }
 
@@ -227,11 +295,11 @@ pub fn activate_selected(mut s: AppState) {
     s.delete_armed = false
     if s.notes.is_empty() {
         s.selected = 0u64
-        s.body = "".clone()
-        s.saved_text = "".clone()
+        s.body = ""
+        s.saved_text = ""
         s.jump = .None
         s.dirty = false
-        s.status = "empty vault".clone()
+        s.status = "empty vault"
         return
     }
     let key = s.selected_key()
@@ -240,7 +308,7 @@ pub fn activate_selected(mut s: AppState) {
     s.saved_text = text.clone()
     s.jump = .Some(text)
     s.dirty = false
-    s.status = "loaded".clone()
+    s.status = "loaded"
 }
 
 fn record_history(mut s: AppState) {
@@ -300,7 +368,7 @@ fn nav_history(mut s: AppState, back: bool) -> bool {
 }
 
 pub fn open_state(root: str, vault_name: str, docs: Vec<NoteDoc>) -> AppState fails { std.Malformed } {
-    let s = AppState { vault_root: root.clone(), vault_name: vault_name.clone(), docs: docs.clone(), notes: summaries_from_docs(docs.view_of())?, status: "loaded".clone() }
+    let s = AppState { vault_root: root.clone(), vault_name: vault_name.clone(), docs: docs.clone(), notes: summaries_from_docs(docs.view_of())?, status: "loaded" }
     switch_note(mut s, 0u64)
     s
 }
@@ -360,7 +428,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         }
         .ToggleRename => {
             s.rename_open = !s.rename_open
-            s.rename_text = if s.rename_open { s.selected_key() } else { "".clone() }
+            s.rename_text = if s.rename_open { s.selected_key() } else { "" }
             s.delete_armed = false
         }
         .RenameChanged(t) => s.rename_text = t
@@ -392,7 +460,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             }
             if !found {
                 s.palette_open = false
-                s.status = "no Daily/ note in this vault".clone()
+                s.status = "no Daily/ note in this vault"
             }
         }
         .Save => {}
@@ -400,8 +468,8 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         .ReloadNote => {}
         .ApplyRecovery => {}
         .DismissRecovery => {
-            s.recovery = "".clone()
-            s.recovery_key = "".clone()
+            s.recovery = ""
+            s.recovery_key = ""
         }
         .ToggleSidebar => s.sidebar = !s.sidebar
         .ToggleSplit => s.split = !s.split
@@ -419,7 +487,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         .ToggleTasks => s.tasks_open = !s.tasks_open
         .ToggleCapture => {
             s.capture_open = !s.capture_open
-            s.capture_text = "".clone()
+            s.capture_text = ""
         }
         .CaptureChanged(t) => s.capture_text = t
         .CaptureSubmit => {}
@@ -436,23 +504,23 @@ pub fn apply(mut s: AppState, move msg: Msg) {
 pub fn local_dir() -> str needs { std.sys.Env } {
     match std.sys.Env.var("LOCALAPPDATA") {
         .Some(base) => std.text.join([base.clone(), "\\Vellum\\"], ""),
-        .None => "".clone(),
+        .None => "",
     }
 }
 
 pub fn recent_file(dir: str) -> str {
-    if dir.is_empty() { return "".clone() }
+    if dir.is_empty() { return "" }
     std.text.join([dir.clone(), "recent.txt"], "")
 }
 
 pub fn recovery_file(dir: str) -> str {
-    if dir.is_empty() { return "".clone() }
+    if dir.is_empty() { return "" }
     std.text.join([dir.clone(), "recovery.txt"], "")
 }
 
 pub fn write_local_atomic(path: str, text: str) needs { std.sys.Fs } {
     if path.is_empty() { return }
-    let dir = std.path.parent(path.clone()) ?? "".clone()
+    let dir = std.path.parent(path.clone()) ?? ""
     if !dir.is_empty() {
         let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { e => false }
     }
@@ -476,7 +544,7 @@ pub fn clear_recovery(dir: str) needs { std.sys.Fs } {
 pub fn load_recovery(dir: str) -> Option<(str, str)> needs { std.sys.Fs } {
     let p = recovery_file(dir.clone())
     if p.is_empty() { return .None }
-    let raw = try { std.sys.Fs.read_text(p)? } catch { e => "".clone() }
+    let raw = try { std.sys.Fs.read_text(p)? } catch { e => "" }
     if raw.is_empty() { return .None }
     let nl = try { raw.find("\n")? } catch { e => raw.len() }
     if nl >= raw.len() { return .None }
@@ -490,7 +558,7 @@ pub fn load_recent(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let p = recent_file(dir.clone())
     if p.is_empty() { return out }
-    let text = try { std.sys.Fs.read_text(p)? } catch { e => "".clone() }
+    let text = try { std.sys.Fs.read_text(p)? } catch { e => "" }
     let lines = text.lines()
     let i = 0u64
     while i < lines.len() {
@@ -568,7 +636,7 @@ pub fn process_pending(mut w: ui.Scene<Msg>, mut g: Gui) {
 pub fn save_buffer(mut g: Gui) -> bool needs { std.sys.Fs } {
     let key = g.app.selected_key()
     if key.is_empty() {
-        g.app.status = "nothing to save".clone()
+        g.app.status = "nothing to save"
         return false
     }
     let text = g.editor.text()
@@ -579,11 +647,11 @@ pub fn save_buffer(mut g: Gui) -> bool needs { std.sys.Fs } {
         g.seen_text = text.clone()
         g.app.dirty = false
         let _ = g.autosave.flush()
-        g.app.status = "saved".clone()
+        g.app.status = "saved"
         update_doc_text(mut g.app, key.clone(), text)
         clear_recovery(g.data_dir.clone())
     } else {
-        g.app.status = "save failed".clone()
+        g.app.status = "save failed"
     }
     ok
 }
@@ -597,7 +665,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs } {
         g.seen_text = cur.clone()
         g.app.body = cur.clone()
         g.app.dirty = cur != g.app.saved_text
-        g.app.status = "modified".clone()
+        g.app.status = "modified"
         g.autosave.note_edit(now)
         let key = g.app.selected_key()
         update_doc_text(mut g.app, key.clone(), cur.clone())
@@ -679,19 +747,19 @@ pub fn rescan_vault(mut g: Gui) needs { std.sys.Fs } {
                             g.app.body = disk.clone()
                             g.app.jump = .Some(disk)
                             g.app.dirty = false
-                            g.app.status = "reloaded from disk".clone()
+                            g.app.status = "reloaded from disk"
                             g.autosave = Autosave {}
                             take_jump(mut g)
                         }
                     } else if disk != g.app.saved_text {
-                        g.app.status = "external change on disk (buffer kept)".clone()
+                        g.app.status = "external change on disk (buffer kept)"
                     }
                 }
                 .None => {
                     if !g.app.notes.is_empty() {
                         switch_note(mut g.app, 0u64)
                         take_jump(mut g)
-                        g.app.status = "note removed on disk; opened first note".clone()
+                        g.app.status = "note removed on disk; opened first note"
                     }
                 }
             }
@@ -715,10 +783,10 @@ pub fn open_vault_now(mut g: Gui, path: str) needs { std.sys.Fs } {
         g.app.selected = 0u64
         g.app.palette_open = false
         g.app.picker_open = false
-        g.app.vault_input = "".clone()
+        g.app.vault_input = ""
         g.app.dirty = false
-        g.app.status = "loaded".clone()
-        let first = if g.app.notes.is_empty() { "".clone() } else { g.app.notes[0u64].key.clone() }
+        g.app.status = "loaded"
+        let first = if g.app.notes.is_empty() { "" } else { g.app.notes[0u64].key.clone() }
         let text = note_text_for(g.app.docs.view_of(), first)
         g.app.body = text.clone()
         g.app.saved_text = text.clone()
@@ -731,7 +799,7 @@ pub fn open_vault_now(mut g: Gui, path: str) needs { std.sys.Fs } {
         g.autosave = Autosave {}
         save_recent(g.data_dir.clone(), g.app.recent.view_of())
     } else {
-        g.app.status = "open failed".clone()
+        g.app.status = "open failed"
     }
 }
 
@@ -781,7 +849,7 @@ pub fn ensure_selected_loaded(mut g: Gui) needs { std.sys.Fs } {
     let key = g.app.selected_key()
     if key.is_empty() || g.app.vault_root.is_empty() { return }
     if doc_loaded(g.app.docs.view_of(), key.clone()) { return }
-    let text = try { read_note(g.app.vault_root.clone(), key.clone())? } catch { e => "".clone() }
+    let text = try { read_note(g.app.vault_root.clone(), key.clone())? } catch { e => "" }
     g.app.docs.push(NoteDoc { key: key.clone(), text: text.clone() })
     g.app.body = text.clone()
     g.app.saved_text = text.clone()
@@ -795,7 +863,7 @@ pub fn ensure_selected_loaded(mut g: Gui) needs { std.sys.Fs } {
 pub fn load_state_fast(vault_root: str) -> AppState needs { std.sys.Fs } {
     let keys = try { scan_markdown(vault_root.clone())? } catch { e => [] }
     let name = note_title(vault_root.clone()) ?? vault_root.clone()
-    let s = AppState { vault_root: vault_root.clone(), vault_name: name, status: "loading".clone() }
+    let s = AppState { vault_root: vault_root.clone(), vault_name: name, status: "loading" }
     let i = 0u64
     while i < keys.len() {
         let key = keys[i].clone()
@@ -806,7 +874,7 @@ pub fn load_state_fast(vault_root: str) -> AppState needs { std.sys.Fs } {
     }
     if !s.notes.is_empty() {
         let k0 = s.notes[0u64].key.clone()
-        let text = try { read_note(vault_root.clone(), k0.clone())? } catch { e => "".clone() }
+        let text = try { read_note(vault_root.clone(), k0.clone())? } catch { e => "" }
         let fm = Frontmatter.parse(text.clone())
         s.notes[0u64].title = derived_title(Frontmatter.title(fm), k0.clone()) ?? k0.clone()
         s.docs.push(NoteDoc { key: k0, text: text })
@@ -817,7 +885,7 @@ pub fn load_state_fast(vault_root: str) -> AppState needs { std.sys.Fs } {
         }
     }
     switch_note(mut s, 0u64)
-    if s.pending_notes.is_empty() && s.notes.len() > 0u64 { s.status = "loaded".clone() }
+    if s.pending_notes.is_empty() && s.notes.len() > 0u64 { s.status = "loaded" }
     s
 }
 
@@ -833,7 +901,7 @@ pub fn pump_loading(mut g: Gui, budget: u64) needs { std.sys.Fs } {
         if ix < g.app.notes.len() {
             let key = g.app.notes[ix].key.clone()
             if !doc_loaded(g.app.docs.view_of(), key.clone()) {
-                let text = try { read_note(g.app.vault_root.clone(), key.clone())? } catch { e => "".clone() }
+                let text = try { read_note(g.app.vault_root.clone(), key.clone())? } catch { e => "" }
                 let fm = Frontmatter.parse(text.clone())
                 g.app.notes[ix].title = derived_title(Frontmatter.title(fm), key.clone()) ?? key.clone()
                 g.app.docs.push(NoteDoc { key: key, text: text })
@@ -843,7 +911,7 @@ pub fn pump_loading(mut g: Gui, budget: u64) needs { std.sys.Fs } {
         }
     }
     if g.app.pending_notes.is_empty() && g.app.status == "loading" {
-        g.app.status = "loaded".clone()
+        g.app.status = "loaded"
     }
 }
 
@@ -877,7 +945,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if is_delete {
         if !g.app.delete_armed {
             g.app.delete_armed = true
-            g.app.status = "press Delete again to confirm".clone()
+            g.app.status = "press Delete again to confirm"
             return cmds
         }
         g.app.delete_armed = false
@@ -893,12 +961,12 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
                 g.autosave = Autosave {}
                 g.app.status = std.text.join(["deleted ", key], "")
             } else {
-                g.app.status = "delete failed".clone()
+                g.app.status = "delete failed"
             }
         }
         return cmds
     }
-    if is_daily && index_of_prefix(g.app.notes.view_of(), "Daily/".clone()) is .None {
+    if is_daily && index_of_prefix(g.app.notes.view_of(), "Daily/") is .None {
         if !g.app.vault_root.is_empty() && g.editor.text() != g.app.saved_text {
             let _ = save_buffer(mut g)
         }
@@ -918,7 +986,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             g.app.status = std.text.join(["daily note ", key.clone(), " created"], "")
             g.autosave = Autosave {}
         } else {
-            g.app.status = "could not create daily note".clone()
+            g.app.status = "could not create daily note"
         }
         take_jump(mut g)
         return cmds
@@ -949,11 +1017,11 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if is_rename_submit {
         let old_key = g.app.selected_key()
         let typed = g.app.rename_text.trim().clone()
-        let new_key = normalize_key(typed.clone()) ?? "".clone()
+        let new_key = normalize_key(typed) ?? ""
         g.app.rename_open = false
-        g.app.rename_text = "".clone()
+        g.app.rename_text = ""
         if new_key.is_empty() || new_key == old_key {
-            g.app.status = "rename cancelled".clone()
+            g.app.status = "rename cancelled"
         } else {
             let exists = try { note_exists(g.app.vault_root.clone(), new_key.clone())? } catch { e => true }
             if exists {
@@ -974,7 +1042,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
                         }
                         g.app.status = std.text.join(["renamed to ", new_key.clone(), " (", std.text.show(n), " links updated)"], "")
                     }
-                    .None => g.app.status = "rename failed".clone(),
+                    .None => g.app.status = "rename failed",
                 }
                 g.app.rename_open = false
             }
@@ -985,26 +1053,26 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if is_capture {
         let text = g.app.capture_text.trim().clone()
         g.app.capture_open = false
-        g.app.capture_text = "".clone()
+        g.app.capture_text = ""
         if !text.is_empty() && !g.app.vault_root.is_empty() {
             let ok = try { append_capture(g.app.vault_root.clone(), text.clone())?; true } catch { e => false }
             if ok {
                 let was_inbox = g.app.selected_key() == "Inbox"
                 let _ = refresh_docs(mut g)
                 if was_inbox {
-                    match index_of_key(g.app.notes.view_of(), "Inbox".clone()) {
+                    match index_of_key(g.app.notes.view_of(), "Inbox") {
                         .Some(ix) => switch_note(mut g.app, ix)
                         .None => {}
                     }
                     take_jump(mut g)
                     g.autosave = Autosave {}
                 }
-                g.app.status = "captured to Inbox".clone()
+                g.app.status = "captured to Inbox"
             } else {
-                g.app.status = "capture failed".clone()
+                g.app.status = "capture failed"
             }
         } else {
-            g.app.status = "nothing to capture".clone()
+            g.app.status = "nothing to capture"
         }
         return cmds
     }
@@ -1013,7 +1081,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             let _ = save_buffer(mut g)
         } else {
             g.app.dirty = false
-            g.app.status = "saved".clone()
+            g.app.status = "saved"
         }
         return cmds
     }
@@ -1040,9 +1108,9 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         let target = if g.app.picker_open && !g.app.picker.cwd.is_empty() { g.app.picker.cwd.clone() } else { g.app.vault_input.trim().clone() }
         if !target.is_empty() && create_vault(target.clone()) {
             open_vault_now(mut g, target)
-            g.app.status = "vault created".clone()
+            g.app.status = "vault created"
         } else {
-            g.app.status = "could not create vault there".clone()
+            g.app.status = "could not create vault there"
         }
         return cmds
     }
@@ -1055,9 +1123,9 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         if !g.app.vault_root.is_empty() {
             let created = try {
                 let folder = parent_folder(g.app.selected_key())
-                let base = if folder.is_empty() { "Untitled".clone() } else { std.text.join([folder.clone(), "/Untitled"], "") }
+                let base = if folder.is_empty() { "Untitled" } else { std.text.join([folder.clone(), "/Untitled"], "") }
                 let key = unique_note_key(g.app.vault_root.clone(), base)?
-                write_note(g.app.vault_root.clone(), key.clone(), "# Untitled\n\n".clone())?
+                write_note(g.app.vault_root.clone(), key.clone(), "# Untitled\n\n")?
                 let _ = refresh_docs(mut g)
                 match index_of_key(g.app.notes.view_of(), key.clone()) {
                     .Some(ix) => switch_note(mut g.app, ix)
@@ -1066,10 +1134,10 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
                 true
             } catch { e => false }
             if created {
-                g.app.status = "new note".clone()
+                g.app.status = "new note"
                 g.autosave = Autosave {}
             } else {
-                g.app.status = "new note failed".clone()
+                g.app.status = "new note failed"
             }
         }
         take_jump(mut g)
@@ -1083,33 +1151,33 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
                 g.app.body = text.clone()
                 g.app.saved_text = text.clone()
                 g.app.dirty = false
-                g.app.status = "reloaded".clone()
+                g.app.status = "reloaded"
                 g.app.jump = .Some(text.clone())
                 update_doc_text(mut g.app, key, text)
                 take_jump(mut g)
                 g.autosave = Autosave {}
             }
-            .None => g.app.status = "reload failed".clone(),
+            .None => g.app.status = "reload failed",
         }
         return cmds
     }
     if is_recover {
         let rkey = g.app.recovery_key.clone()
         let rtext = g.app.recovery.clone()
-        g.app.recovery = "".clone()
-        g.app.recovery_key = "".clone()
-        match index_of_key(g.app.notes.view_of(), rkey.clone()) {
+        g.app.recovery = ""
+        g.app.recovery_key = ""
+        match index_of_key(g.app.notes.view_of(), rkey) {
             .Some(ix) => {
                 switch_note(mut g.app, ix)
                 g.app.jump = .None
                 g.app.body = rtext.clone()
                 g.pending.push(.SetBuffer(rtext))
                 g.refocus = true
-                g.app.status = "recovered unsaved buffer (autosaves)".clone()
+                g.app.status = "recovered unsaved buffer (autosaves)"
             }
             .None => {
                 clear_recovery(g.data_dir.clone())
-                g.app.status = "recovery note no longer exists".clone()
+                g.app.status = "recovery note no longer exists"
             }
         }
         return cmds
@@ -1197,7 +1265,7 @@ pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.Host
                         g.refocus = true
                         return true
                     }
-                    let _ = EditorDoc.type_text(mut w, mut g.editor, "\n".clone())
+                    let _ = EditorDoc.type_text(mut w, mut g.editor, "\n")
                     true
                 }
                 ui.KeyIn.Tab => {
@@ -1211,7 +1279,7 @@ pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.Host
                 }
                 ui.KeyIn.Space => {
                     if mods.cmd || mods.ctrl { return false }
-                    let _ = EditorDoc.type_text(mut w, mut g.editor, " ".clone())
+                    let _ = EditorDoc.type_text(mut w, mut g.editor, " ")
                     true
                 }
                 _ => false,
@@ -1343,7 +1411,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
             v.text("brand", "Vellum", heading)
-            v.text("vault", if s.vault_name.is_empty() { "no vault".clone() } else { s.vault_name.clone() }, muted)
+            v.text("vault", if s.vault_name.is_empty() { "no vault" } else { s.vault_name.clone() }, muted)
             v.button("nav_back", "← Back", .NavBack)
             v.button("nav_fwd", "Forward →", .NavForward)
             v.button("palette", "Search / vaults (Ctrl+P)", .TogglePalette)
@@ -1524,7 +1592,18 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                             v.button("pv_${pi}", preview_text(line), .ToggleTaskAt(line.line))
                         } else if line.kind is .H1 || line.kind is .H2 || line.kind is .H3 {
                             v.text("pv_${pi}", preview_text(line), heading)
-                        } else if line.kind is .Quote || line.kind is .Code || line.kind is .Rule || line.kind is .Image {
+                        } else if line.kind is .Image {
+                            match image_index(g.images.view_of(), line.asset.clone()) {
+                                .Some(ei) => {
+                                    if g.images[ei].status == 1u8 {
+                                        v.image("pv_img_${pi}", ui.Size { w: g.images[ei].dw, h: g.images[ei].dh }, g.images[ei].id)
+                                    } else {
+                                        v.text("pv_${pi}", std.text.join([preview_text(line), "  (BMP images are previewed; other formats are labels)"], ""), muted)
+                                    }
+                                }
+                                .None => v.text("pv_${pi}", preview_text(line), muted),
+                            }
+                        } else if line.kind is .Quote || line.kind is .Code || line.kind is .Rule {
                             v.text("pv_${pi}", preview_text(line), muted)
                         } else {
                             v.text("pv_${pi}", preview_text(line), ui.StyleId.none())
@@ -1586,7 +1665,7 @@ pub fn load_state(vault_root: str) -> AppState needs { std.sys.Fs } {
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let args = std.os.args()
-        let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault".clone() }
+        let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault" }
         let data_dir = local_dir()
         let mut_state = load_state_fast(root)
         let saved = load_recent(data_dir.clone())
@@ -1621,8 +1700,10 @@ pub fn main() -> u8 {
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
         let host = sh.host_handle()
         // First frame, then focus the editor so typing lands in the note immediately.
+        g.started_ns = std.sys.Clock.now()
         let k0 = w.step_host_with(g, mut sh, gui_draw)
         let _ = sh.present(mut w, k0, true)
+        g.first_frame_us = (std.sys.Clock.now() - g.started_ns) / 1000u64
         w.input_with(mut g, .Focus(body_field()), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
         process_pending(mut w, mut g)
         g.refocus = false
@@ -1678,12 +1759,18 @@ pub fn main() -> u8 {
                 let target = if g.app.palette_open { search_field() } else { body_field() }
                 w.input_with(mut g, .Focus(target), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             }
+            let frame_t0 = std.sys.Clock.now()
             let k = w.step_host_with(g, mut sh, gui_draw)
-            if !(k is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, k, true) }
+            if !(k is ui.engine.FrameKind.Idle) {
+                let _ = sh.present(mut w, k, true)
+                g.frame_count += 1u64
+                g.step_ns_total += std.sys.Clock.now() - frame_t0
+            }
             let now = now_ms()
             // Background vault loading: read a batch of notes per frame until done.
             pump_loading(mut g, 96u64)
             sync_turn(mut g, now)
+            load_preview_images(mut g, mut sh)
             process_pending(mut w, mut g)
             let loading = !g.app.pending_notes.is_empty()
             // Fast probe (150 ms): the open note file changed on disk?
@@ -1716,6 +1803,16 @@ pub fn main() -> u8 {
         }
         if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
         save_settings(g.data_dir.clone(), g.app.clone())
+        // Optional in-app timing report (VELLUM_STATS=1): cold start to first
+        // presented frame and average step+present time of presented frames.
+        match std.sys.Env.var("VELLUM_STATS") {
+            .Some(_) => {
+                let avg_us = if g.frame_count == 0u64 { 0u64 } else { g.step_ns_total / 1000u64 / g.frame_count }
+                let report = std.text.join(["first_frame_us\t", std.text.show(g.first_frame_us), "\nframes\t", std.text.show(g.frame_count), "\navg_step_us\t", std.text.show(avg_us), "\n"], "")
+                write_local_atomic(join_dir(g.data_dir.clone(), "stats.txt"), report)
+            }
+            .None => {}
+        }
         0u8
     }
 }

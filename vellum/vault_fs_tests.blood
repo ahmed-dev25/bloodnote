@@ -80,19 +80,19 @@ test "daily_key builds folder paths safely" {
 
 @tag("native") test "create vault scaffolds starter notes and unique_note_key avoids collisions" {
     provide { std.sys.MemFs } {
-        assert create_vault("newvault".clone())
+        assert create_vault("newvault")
         let keys = scan_markdown("newvault")?
         assert keys.contains("Inbox") && keys.contains("Welcome") && keys.contains("Templates/Note")
         // never overwrites existing content
         write_note("newvault", "Inbox", "my own inbox")?
-        assert create_vault("newvault".clone())
+        assert create_vault("newvault")
         assert read_note("newvault", "Inbox")? == "my own inbox"
         // unique keys
-        assert unique_note_key("newvault", "Untitled".clone())? == "Untitled"
+        assert unique_note_key("newvault", "Untitled")? == "Untitled"
         write_note("newvault", "Untitled", "one")?
-        assert unique_note_key("newvault", "Untitled".clone())? == "Untitled 1"
+        assert unique_note_key("newvault", "Untitled")? == "Untitled 1"
         write_note("newvault", "Untitled 1", "two")?
-        assert unique_note_key("newvault", "Untitled".clone())? == "Untitled 2"
-        assert !create_vault("".clone())
+        assert unique_note_key("newvault", "Untitled")? == "Untitled 2"
+        assert !create_vault("")
     }
 }

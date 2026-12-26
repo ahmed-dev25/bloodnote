@@ -42,13 +42,13 @@ pub fn parent_dir(path: str) -> str {
         }
         i += 1u64
     }
-    if !found { return "".clone() }
+    if !found { return "" }
     if cut == 0u64 {
-        if p.len() == 1u64 { return "".clone() }
+        if p.len() == 1u64 { return "" }
         return p[0u64..1u64].clone()
     }
     if cut == 2u64 && p.byte(1u64) == 58u8 {
-        if p.len() == 3u64 { return "".clone() }
+        if p.len() == 3u64 { return "" }
         return p[0u64..3u64].clone()
     }
     p[0u64..cut].clone()
@@ -79,7 +79,7 @@ pub fn list_subdirs(dir: str) -> Vec<PickerEntry> needs { std.sys.Fs } {
 pub fn Picker.open(dir: str) -> Picker needs { std.sys.Fs } {
     let d = trim_dir_tail(dir.clone())
     let entries = list_subdirs(d.clone())
-    let status = if d.is_empty() { "type a folder path".clone() } else { "".clone() }
+    let status = if d.is_empty() { "type a folder path" } else { "" }
     Picker { cwd: d, entries, status }
 }
 
@@ -88,26 +88,26 @@ pub fn Picker.enter(mut p: Picker, entry_index: u64) needs { std.sys.Fs } {
         let next = p.entries[entry_index].path.clone()
         p.cwd = next.clone()
         p.entries = list_subdirs(next)
-        p.status = "".clone()
+        p.status = ""
     }
 }
 
 pub fn Picker.up(mut p: Picker) needs { std.sys.Fs } {
     let parent = parent_dir(p.cwd.clone())
     if parent.is_empty() {
-        p.status = "already at root".clone()
+        p.status = "already at root"
         return
     }
     p.cwd = parent.clone()
     p.entries = list_subdirs(parent)
-    p.status = "".clone()
+    p.status = ""
 }
 
 pub fn Picker.jump(mut p: Picker, dir: str) needs { std.sys.Fs } {
     let d = trim_dir_tail(dir.clone())
     p.cwd = d.clone()
     p.entries = list_subdirs(d)
-    p.status = "".clone()
+    p.status = ""
 }
 
 // Picker entries for the app's most-recent vaults, as quick jumps.
@@ -116,7 +116,7 @@ pub fn Picker.recent_entries(recent: [str]) -> Vec<PickerEntry> {
     let i = 0u64
     while i < recent.len() {
         let p = recent[i].clone()
-        let name = if p.is_empty() { "".clone() } else {
+        let name = if p.is_empty() { "" } else {
             let t = trim_dir_tail(p.clone())
             let cut = 0u64
             let found = false

@@ -4,14 +4,14 @@ namespace vellum
 // frontmatter skipping, code fences, limits and a pkg/verify property.
 
 test "inline_plain flattens wikilinks, aliases, headings and markdown links" {
-    assert inline_plain("See [[Projects/Kickoff]]".clone()) == "See Projects/Kickoff"
-    assert inline_plain("See [[Projects/Kickoff|kickoff]]".clone()) == "See kickoff"
-    assert inline_plain("[[Notes/Alpha#Plan]]".clone()) == "Notes/Alpha"
-    assert inline_plain("[[#Local heading]]".clone()) == "Local heading"
-    assert inline_plain("Read [the docs](https://example.com) now".clone()) == "Read the docs now"
-    assert inline_plain("a **bold** and ~~struck~~ and `code` word".clone()) == "a bold and struck and code word"
-    assert inline_plain("plain text".clone()) == "plain text"
-    assert inline_plain("[[A]] [[B|b]] [x](y)".clone()) == "A b x"
+    assert inline_plain("See [[Projects/Kickoff]]") == "See Projects/Kickoff"
+    assert inline_plain("See [[Projects/Kickoff|kickoff]]") == "See kickoff"
+    assert inline_plain("[[Notes/Alpha#Plan]]") == "Notes/Alpha"
+    assert inline_plain("[[#Local heading]]") == "Local heading"
+    assert inline_plain("Read [the docs](https://example.com) now") == "Read the docs now"
+    assert inline_plain("a **bold** and ~~struck~~ and `code` word") == "a bold and struck and code word"
+    assert inline_plain("plain text") == "plain text"
+    assert inline_plain("[[A]] [[B|b]] [x](y)") == "A b x"
 }
 
 test "render_markdown classifies headings, lists, tasks, quotes, code and rules" {
@@ -34,18 +34,18 @@ test "render_markdown classifies headings, lists, tasks, quotes, code and rules"
     assert render_markdown(src.clone(), 3u64).len() == 3u64
     assert render_markdown(src.clone(), 0u64).len() == 0u64
     // plain note without frontmatter
-    let plain = render_markdown("hello\nworld".clone(), 10u64)
+    let plain = render_markdown("hello\nworld", 10u64)
     assert plain.len() == 2u64 && plain[0u64].kind is .Body && plain[1u64].text == "world"
 }
 
 test "preview_text adds markers for tasks, bullets, quotes and rules" {
-    assert preview_text(PreviewLine { kind: .TaskOpen, text: "do it".clone(), line: 0u64 }) == "[ ]  do it"
-    assert preview_text(PreviewLine { kind: .TaskDone, text: "done".clone(), line: 0u64 }) == "[x]  done"
-    assert preview_text(PreviewLine { kind: .Bullet, text: "item".clone(), line: 0u64 }) == "•  item"
-    assert preview_text(PreviewLine { kind: .Quote, text: "q".clone(), line: 0u64 }) == "│  q"
-    assert preview_text(PreviewLine { kind: .Code, text: "x = 1".clone(), line: 0u64 }) == "    x = 1"
-    assert preview_text(PreviewLine { kind: .H1, text: "Title".clone(), line: 0u64 }) == "Title"
-    assert preview_text(PreviewLine { kind: .Rule, text: "".clone(), line: 0u64 }).starts_with("──")
+    assert preview_text(PreviewLine { kind: .TaskOpen, text: "do it", line: 0u64 }) == "[ ]  do it"
+    assert preview_text(PreviewLine { kind: .TaskDone, text: "done", line: 0u64 }) == "[x]  done"
+    assert preview_text(PreviewLine { kind: .Bullet, text: "item", line: 0u64 }) == "•  item"
+    assert preview_text(PreviewLine { kind: .Quote, text: "q", line: 0u64 }) == "│  q"
+    assert preview_text(PreviewLine { kind: .Code, text: "x = 1", line: 0u64 }) == "    x = 1"
+    assert preview_text(PreviewLine { kind: .H1, text: "Title", line: 0u64 }) == "Title"
+    assert preview_text(PreviewLine { kind: .Rule, text: "", line: 0u64 }).starts_with("──")
 }
 
 test "render_markdown property: bounded output, H1 stays first and alias text is shown" {
@@ -65,7 +65,7 @@ test "render_markdown property: bounded output, H1 stays first and alias text is
 }
 test "render_markdown handles GFM table rows and image embeds" {
     let src = "Intro\n| Name | Value |\n|------|-------|\n| alpha | 1 |\n![[pic.png]]\n![diagram](img/d.png)\n![](img/raw.png)\nAfter"
-    let lines = render_markdown(src.clone(), 50u64)
+    let lines = render_markdown(src, 50u64)
     assert lines.len() == 7u64
     assert lines[0u64].kind is .Body && lines[0u64].text == "Intro"
     assert lines[1u64].kind is .TableRow && lines[1u64].text == "Name  │  Value"
@@ -74,10 +74,12 @@ test "render_markdown handles GFM table rows and image embeds" {
     assert lines[3u64].kind is .Image && lines[3u64].text == "pic.png"
     assert lines[4u64].kind is .Image && lines[4u64].text == "diagram"
     assert lines[5u64].kind is .Image && lines[5u64].text == "img/raw.png"
+    // asset refs point at the local files (wiki embed target / markdown URL)
+    assert lines[3u64].asset == "pic.png" && lines[4u64].asset == "img/d.png" && lines[5u64].asset == "img/raw.png"
     assert lines[6u64].kind is .Body && lines[6u64].text == "After"
     assert preview_text(lines[3u64]) == "[image] pic.png"
     assert preview_text(lines[1u64]) == "Name  │  Value"
     // "!" line without image syntax stays body text
-    let plain = render_markdown("hello! world".clone(), 10u64)
+    let plain = render_markdown("hello! world", 10u64)
     assert plain.len() == 1u64 && plain[0u64].kind is .Body
 }

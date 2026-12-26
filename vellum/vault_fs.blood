@@ -143,14 +143,14 @@ pub fn create_vault(root: str) -> bool needs { std.sys.Fs } {
     let made = try { std.sys.Fs.make_dir_all(root.clone())?; true } catch { e => false }
     if !made { return false }
     let ok = try {
-        if !note_exists(root.clone(), "Inbox".clone())? {
-            write_note(root.clone(), "Inbox".clone(), "# Inbox\n\n".clone())?
+        if !note_exists(root.clone(), "Inbox")? {
+            write_note(root.clone(), "Inbox", "# Inbox\n\n")?
         }
-        if !note_exists(root.clone(), "Welcome".clone())? {
-            write_note(root.clone(), "Welcome".clone(), "# Welcome to Vellum\n\nThis folder is a vault of plain Markdown files (Obsidian compatible).\n\n- Ctrl+P opens search, the vault picker and recent vaults\n- Ctrl+E toggles the Markdown preview\n- Type [[ to link another note\n- Ctrl+D jumps to the Daily note\n".clone())?
+        if !note_exists(root.clone(), "Welcome")? {
+            write_note(root.clone(), "Welcome", "# Welcome to Vellum\n\nThis folder is a vault of plain Markdown files (Obsidian compatible).\n\n- Ctrl+P opens search, the vault picker and recent vaults\n- Ctrl+E toggles the Markdown preview\n- Type [[ to link another note\n- Ctrl+D jumps to the Daily note\n")?
         }
-        if !note_exists(root.clone(), "Templates/Note".clone())? {
-            write_note(root.clone(), "Templates/Note".clone(), "---\ntitle: \n---\n\n".clone())?
+        if !note_exists(root.clone(), "Templates/Note")? {
+            write_note(root.clone(), "Templates/Note", "---\ntitle: \n---\n\n")?
         }
         true
     } catch { e => false }

@@ -154,7 +154,7 @@ pub fn EditorDoc.type_text<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, text: st
 pub fn EditorDoc.delete_selection<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc) -> Option<ui.doc.EditDelta> {
     let (lo, hi) = norm_sel(d.selection())
     if lo == hi { return .None }
-    EditorDoc.replace(mut w, mut d, lo, hi, "".clone())
+    EditorDoc.replace(mut w, mut d, lo, hi, "")
 }
 
 // Backspace/Delete chord: removes the selection, or one grapheme/word/line.
@@ -162,7 +162,7 @@ pub fn EditorDoc.apply_delete<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, unit:
     let src = d.text()
     let (lo, hi, _) = delete_span(src, d.selection(), unit, right)
     if lo == hi { return .None }
-    EditorDoc.replace(mut w, mut d, lo, hi, "".clone())
+    EditorDoc.replace(mut w, mut d, lo, hi, "")
 }
 
 // Arrow/Home/End chord: moves the caret, extending the selection with Shift.
