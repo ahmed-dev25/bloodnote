@@ -8,6 +8,9 @@ namespace vellum
 @derive(Eq)
 pub enum Msg {
     SearchChanged(str),
+    LineChanged(u64, str),
+    VaultPathChanged(str),
+    OpenVault,
     Select(u64),
     ToggleSidebar,
     ToggleSplit,
@@ -28,6 +31,8 @@ pub struct AppState {
     pub docs: Vec<NoteDoc> = []
     pub body: str = ""
     pub query: str = ""
+    pub vault_input: str = ""
+    pub recent: Vec<str> = []
     pub dirty: bool = false
     pub status: str = "loaded"
     pub selected: u64 = 0
@@ -88,6 +93,39 @@ pub fn apply(mut s: AppState, move msg: Msg) {
     match move msg {
         .SearchChanged(q) => {
             s.query = q
+        }
+        .VaultPathChanged(p) => {
+            s.vault_input = p
+        }
+        .OpenVault => {}
+        .LineChanged(ln, txt) => {
+            let lines = s.body.lines()
+            let out: Vec<str> = []
+            let i = 0u64
+            while i < lines.len() {
+                out.push(lines[i].clone())
+                i += 1u64
+            }
+            if ln < out.len() {
+                out[ln] = txt
+            } else {
+                while out.len() < ln { out.push("".clone()) }
+                out.push(txt)
+            }
+            let joined = std.text.join(out, "\n")
+            s.body = if s.body.ends_with("\n") && !joined.ends_with("\n") {
+                std.text.join([joined, "\n"], "")
+            } else {
+                joined
+            }
+            let key = s.selected_key()
+            let k = 0u64
+            while k < s.docs.len() {
+                if s.docs[k].key == key { s.docs[k].text = s.body.clone() }
+                k += 1u64
+            }
+            s.dirty = true
+            s.status = "modified".clone()
         }
         .Select(i) => {
             s.load_body(i)
@@ -206,16 +244,14 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 let lines = s.body.lines()
                 let i = 0u64
                 let shown = 0u64
-                while i < lines.len() && shown < 22u64 {
-                    let line = lines[i].trim()
-                    if !line.is_empty() {
-                        v.text("line_${shown}", line, ui.StyleId.none())
-                        if line.starts_with("- [ ]") || line.starts_with("- [x]") || line.starts_with("- [X]") {
-                            let label = if line.contains("[ ]") { "Done" } else { "Reopen" }
-                            v.button("task_${i}", label, .ToggleTask(i))
-                        }
-                        shown += 1u64
+                while i < lines.len() && shown < 18u64 {
+                    let line = lines[i].clone()
+                    v.field("line_${i}", "", line.clone(), ui.FieldSpec { h: ui.Sizing.Fixed { pt: 26.0 } }, |move q: str| -> Msg { .LineChanged(i, q) })
+                    if line.trim().starts_with("- [ ]") || line.trim().starts_with("- [x]") || line.trim().starts_with("- [X]") {
+                        let label = if line.contains("[ ]") { "Done" } else { "Reopen" }
+                        v.button("task_${i}", label, .ToggleTask(i))
                     }
+                    shown += 1u64
                     i += 1u64
                 }
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
@@ -231,6 +267,15 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     while h < hits.len() && h < 8u64 {
                         v.button("hit_${h}", hits[h].title.clone(), .Select(index_of_key(s.notes.view_of(), hits[h].key.clone()) ?? 0u64))
                         h += 1u64
+                    }
+                    v.field("vault_path", "Vault folder path", s.vault_input.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .VaultPathChanged(q) })
+                    v.row("vault_actions", ui.Box { gap: 8.0 }) { mut v =>
+                        v.button("open_vault", "Open vault", .OpenVault)
+                        let r = 0u64
+                        while r < s.recent.len() && r < 4u64 {
+                            v.button("recent_${r}", s.recent[r].clone(), .VaultPathChanged(s.recent[r].clone()))
+                            r += 1u64
+                        }
                     }
                     v.button("palette_close", "Close palette", .ClosePalette)
                 }
@@ -274,10 +319,37 @@ pub fn save_to_disk(mut s: AppState) needs { std.sys.Fs } {
     }
 }
 
-pub fn on_full(mut s: AppState, move msg: Msg) needs { std.sys.Fs } {
+pub fn open_vault_now(mut s: AppState, path: str) needs { std.sys.Fs } {
+    let ok = try {
+        let docs = load_docs(path.clone())?
+        s.vault_root = path.clone()
+        s.vault_name = note_title(path.clone()) ?? path.clone()
+        s.docs = docs
+        s.notes = summaries_from_docs(s.docs.view_of())?
+        s.load_body(0u64)
+        s.dirty = false
+        s.status = "loaded".clone()
+        s.vault_input = "".clone()
+        if !s.recent.contains(path.clone()) { s.recent.push(path.clone()) }
+        true
+    } catch { e => false }
+    if !ok { s.status = "open failed".clone() }
+}
+
+pub fn on_full(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
     let is_save = msg == .Save
+    let is_open = msg == .OpenVault
     apply(mut s, move msg)
-    if is_save { save_to_disk(mut s) }
+    if is_open {
+        let path = s.vault_input.trim().clone()
+        if !path.is_empty() { open_vault_now(mut s, path) }
+        return
+    }
+    if is_save {
+        save_to_disk(mut s)
+    } else if s.dirty {
+        let _ = cmds.after(std.time.millis(600), .Save)
+    }
 }
 
 pub fn load_state(vault_root: str) -> AppState needs { std.sys.Fs } {
@@ -290,7 +362,8 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let args = std.os.args()
         let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault".clone() }
-        let state = load_state(root)
-        ui.app.run("Vellum", 1100.0, 720.0, state, draw, |mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>| { on_full(mut s, move msg) })
+        let mut_state = load_state(root)
+        mut_state.recent.push(mut_state.vault_root.clone())
+        ui.app.run("Vellum", 1100.0, 720.0, mut_state, draw, |mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>| { on_full(mut s, move msg, mut cmds) })
     }
 }

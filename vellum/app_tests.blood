@@ -84,11 +84,33 @@ test "toggles flip sidebar, split, palette and theme independently" {
         let s = load_state("v")
         assert s.notes.len() == 1u64
         assert s.selected_key() == "Welcome"
-        on_full(mut s, .ToggleTask(0u64))
+        apply(mut s, .ToggleTask(0u64))
         assert s.body == "- [x] Explore\n"
-        on_full(mut s, .Save)
+        apply(mut s, .Save); save_to_disk(mut s)
         assert s.status == "saved"
         assert read_note("v", "Welcome")? == "- [x] Explore\n"
+    }
+}
+
+test "line edit replaces one line and marks dirty" {
+    let s = open_state("v", "demo", app_docs())?
+    apply(mut s, .LineChanged(1u64, "Edited body line".clone()))
+    assert s.body == "# Welcome\nEdited body line\n- [ ] Explore 📅 2026-12-26\n"
+    assert s.docs[0u64].text == s.body
+    assert s.dirty
+}
+
+@tag("native") test "open_vault_now switches vaults and records recent" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("w/Notes")?
+        write_note("w", "Notes/First", "hello second vault")?
+        let s = load_state("w")
+        assert s.notes.len() == 1u64
+        assert s.selected_key() == "Notes/First"
+        open_vault_now(mut s, "w".clone())
+        assert s.vault_name == "w"
+        assert s.recent.len() >= 1u64
+        assert s.notes[0u64].title == "First"
     }
 }
 
