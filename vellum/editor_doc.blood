@@ -18,11 +18,11 @@ pub struct EditorDoc {
 
 // Creates a shared document with one mounted pane (window 1) and the `body`
 // editor field. Fails with .None when the document id is already attached.
-pub fn EditorDoc.open(id: ui.Id, text: str) -> Option<EditorDoc> {
+pub fn EditorDoc.open(id: ui.Id, text: str, field: ui.Id) -> Option<EditorDoc> {
     let mirror = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
     let .Some(book) = ui.SharedDocument.new(id, text.clone(), ui.doc.HistoryLimit {}, 2u64) else { return .None }
     let .Some(pane) = book.mount(id.child("pane"), 1u64) else { return .None }
-    .Some(EditorDoc { book: move book, pane, field: ui.key("body"), mirror: move mirror })
+    .Some(EditorDoc { book: move book, pane, field: field, mirror: move mirror })
 }
 
 pub fn EditorDoc.text(d: EditorDoc) -> str { d.mirror.to_str() }
@@ -127,4 +127,48 @@ pub fn EditorDoc.complete_link<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, targ
     let place = ui.doc.Selection { anchor: new_caret, caret: new_caret }
     let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
     .Some(delta)
+}
+
+// Moves the pane's selection (anchor = fixed end, caret = moving end) without
+// editing; offsets are clamped to the current length.
+pub fn EditorDoc.set_selection(mut d: EditorDoc, anchor: u64, caret: u64) -> bool {
+    let n = d.mirror.len()
+    let a = if anchor > n { n } else { anchor }
+    let c = if caret > n { n } else { caret }
+    d.book.position(d.pane, d.mirror.rev(), ui.doc.Selection { anchor: a, caret: c }, 0.0)
+}
+
+pub fn EditorDoc.selected_text(d: EditorDoc) -> str {
+    let (lo, hi) = norm_sel(d.selection())
+    let src = d.text()
+    src[lo..hi].clone()
+}
+
+// Replaces the current selection with `text` (typing, paste, Enter, Tab), then
+// parks the caret after the inserted text.
+pub fn EditorDoc.type_text<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, text: str) -> Option<ui.doc.EditDelta> {
+    let (lo, hi) = norm_sel(d.selection())
+    EditorDoc.replace(mut w, mut d, lo, hi, text)
+}
+
+pub fn EditorDoc.delete_selection<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc) -> Option<ui.doc.EditDelta> {
+    let (lo, hi) = norm_sel(d.selection())
+    if lo == hi { return .None }
+    EditorDoc.replace(mut w, mut d, lo, hi, "".clone())
+}
+
+// Backspace/Delete chord: removes the selection, or one grapheme/word/line.
+pub fn EditorDoc.apply_delete<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, unit: ui.CaretUnit, right: bool) -> Option<ui.doc.EditDelta> {
+    let src = d.text()
+    let (lo, hi, _) = delete_span(src, d.selection(), unit, right)
+    if lo == hi { return .None }
+    EditorDoc.replace(mut w, mut d, lo, hi, "".clone())
+}
+
+// Arrow/Home/End chord: moves the caret, extending the selection with Shift.
+pub fn EditorDoc.apply_move(mut d: EditorDoc, unit: ui.CaretUnit, right: bool, extend: bool) {
+    let sel = d.selection()
+    let to = move_caret(d.text(), sel.caret, unit, right)
+    let anchor = if extend { sel.anchor } else { to }
+    let _ = EditorDoc.set_selection(mut d, anchor, to)
 }

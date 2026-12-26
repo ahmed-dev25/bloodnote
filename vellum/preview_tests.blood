@@ -1,0 +1,65 @@
+namespace vellum
+
+// Tests for the live-preview Markdown reader: block kinds, inline flattening,
+// frontmatter skipping, code fences, limits and a pkg/verify property.
+
+test "inline_plain flattens wikilinks, aliases, headings and markdown links" {
+    assert inline_plain("See [[Projects/Kickoff]]".clone()) == "See Projects/Kickoff"
+    assert inline_plain("See [[Projects/Kickoff|kickoff]]".clone()) == "See kickoff"
+    assert inline_plain("[[Notes/Alpha#Plan]]".clone()) == "Notes/Alpha"
+    assert inline_plain("[[#Local heading]]".clone()) == "Local heading"
+    assert inline_plain("Read [the docs](https://example.com) now".clone()) == "Read the docs now"
+    assert inline_plain("a **bold** and ~~struck~~ and `code` word".clone()) == "a bold and struck and code word"
+    assert inline_plain("plain text".clone()) == "plain text"
+    assert inline_plain("[[A]] [[B|b]] [x](y)".clone()) == "A b x"
+}
+
+test "render_markdown classifies headings, lists, tasks, quotes, code and rules" {
+    let src = "---\ntitle: Demo\ntags: [a]\n---\n# Title\nintro with [[Link|alias]] and **bold**\n## Section\n- item one\n- [ ] open task\n- [x] done task\n> quoted line\n```\ncode **not stripped**\n```\n### Small\n---\nafter"
+    let lines = render_markdown(src.clone(), 100u64)
+    assert lines.len() == 11u64
+    assert lines[0u64].kind is .H1 && lines[0u64].text == "Title" && lines[0u64].line == 4u64
+    assert lines[4u64].line == 8u64 && lines[5u64].line == 9u64
+    assert lines[1u64].kind is .Body && lines[1u64].text == "intro with alias and bold"
+    assert lines[2u64].kind is .H2 && lines[2u64].text == "Section"
+    assert lines[3u64].kind is .Bullet && lines[3u64].text == "item one"
+    assert lines[4u64].kind is .TaskOpen && lines[4u64].text == "open task"
+    assert lines[5u64].kind is .TaskDone && lines[5u64].text == "done task"
+    assert lines[6u64].kind is .Quote && lines[6u64].text == "quoted line"
+    assert lines[7u64].kind is .Code && lines[7u64].text == "code **not stripped**"
+    assert lines[8u64].kind is .H3 && lines[8u64].text == "Small"
+    assert lines[9u64].kind is .Rule
+    assert lines[10u64].kind is .Body && lines[10u64].text == "after"
+    // limit caps the number of output lines; zero yields none
+    assert render_markdown(src.clone(), 3u64).len() == 3u64
+    assert render_markdown(src.clone(), 0u64).len() == 0u64
+    // plain note without frontmatter
+    let plain = render_markdown("hello\nworld".clone(), 10u64)
+    assert plain.len() == 2u64 && plain[0u64].kind is .Body && plain[1u64].text == "world"
+}
+
+test "preview_text adds markers for tasks, bullets, quotes and rules" {
+    assert preview_text(PreviewLine { kind: .TaskOpen, text: "do it".clone(), line: 0u64 }) == "[ ]  do it"
+    assert preview_text(PreviewLine { kind: .TaskDone, text: "done".clone(), line: 0u64 }) == "[x]  done"
+    assert preview_text(PreviewLine { kind: .Bullet, text: "item".clone(), line: 0u64 }) == "•  item"
+    assert preview_text(PreviewLine { kind: .Quote, text: "q".clone(), line: 0u64 }) == "│  q"
+    assert preview_text(PreviewLine { kind: .Code, text: "x = 1".clone(), line: 0u64 }) == "    x = 1"
+    assert preview_text(PreviewLine { kind: .H1, text: "Title".clone(), line: 0u64 }) == "Title"
+    assert preview_text(PreviewLine { kind: .Rule, text: "".clone(), line: 0u64 }).starts_with("──")
+}
+
+test "render_markdown property: bounded output, H1 stays first and alias text is shown" {
+    verify.property(.{ seed: 61u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let a = t.utf8(12).replace("\r", " ").replace("\n", " ")
+        let b = t.utf8(12).replace("\r", " ").replace("\n", " ")
+        let src = std.text.join(["# Head ", a.clone(), "\nbody ", b.clone(), "\nsee [[Target/Path|shown alias]]\n- [ ] task [[T]]"], "")
+        let lines = render_markdown(src.clone(), 20u64)
+        if lines.len() != 4u64 { return false }
+        if !(lines[0u64].kind is .H1) { return false }
+        if !lines[2u64].text.ends_with("shown alias") { return false }
+        if !(lines[3u64].kind is .TaskOpen) || lines[3u64].text != "task T" { return false }
+        if render_markdown(src.clone(), 2u64).len() != 2u64 { return false }
+        if render_markdown(src.clone(), 0u64).len() != 0u64 { return false }
+        true
+    }
+}

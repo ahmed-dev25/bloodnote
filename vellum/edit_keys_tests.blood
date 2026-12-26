@@ -1,0 +1,77 @@
+namespace vellum
+
+// Tests for the pure caret arithmetic used by the GUI's multiline editor.
+
+test "char stepping walks UTF-8 codepoints without splitting them" {
+    let s = "aé😀b"
+    // bytes: a(1) é(2) 😀(4) b(1)
+    assert s.len() == 8u64
+    assert next_char(s, 0u64) == 1u64
+    assert next_char(s, 1u64) == 3u64
+    assert next_char(s, 3u64) == 7u64
+    assert next_char(s, 7u64) == 8u64
+    assert next_char(s, 8u64) == 8u64
+    assert prev_char(s, 8u64) == 7u64
+    assert prev_char(s, 7u64) == 3u64
+    assert prev_char(s, 3u64) == 1u64
+    assert prev_char(s, 1u64) == 0u64
+    assert prev_char(s, 0u64) == 0u64
+}
+
+test "word and line stepping" {
+    let s = "one two  three\nfour\n"
+    assert word_right(s, 0u64) == 3u64
+    assert word_right(s, 3u64) == 7u64
+    assert word_right(s, 7u64) == 14u64
+    assert word_left(s, 7u64) == 4u64
+    assert word_left(s, 0u64) == 0u64
+    assert line_left(s, 14u64) == 0u64
+    assert line_left(s, 19u64) == 15u64
+    assert line_left(s, 16u64) == 15u64
+    assert line_right(s, 15u64) == 19u64
+    assert line_right(s, 0u64) == 14u64
+    assert line_right(s, 30u64) == s.len()
+}
+
+test "delete_span removes selection or steps by unit and replaces" {
+    let s = "hello big world\nline two"
+    // selection (reversed) collapses to its start
+    let (a, b, c) = delete_span(s, ui.doc.Selection { anchor: 9u64, caret: 6u64 }, .Grapheme, false)
+    assert a == 6u64 && b == 9u64 && c == 6u64
+    // backspace one char
+    let (a2, b2, c2) = delete_span(s, ui.doc.Selection { anchor: 5u64, caret: 5u64 }, .Grapheme, false)
+    assert a2 == 4u64 && b2 == 5u64 && c2 == 4u64
+    // backspace one word
+    let (a3, b3, c3) = delete_span(s, ui.doc.Selection { anchor: 9u64, caret: 9u64 }, .Word, false)
+    assert a3 == 6u64 && b3 == 9u64 && c3 == 6u64
+    // delete forward to end of line
+    let (a4, b4, c4) = delete_span(s, ui.doc.Selection { anchor: 6u64, caret: 6u64 }, .Line, true)
+    assert a4 == 6u64 && b4 == 15u64 && c4 == 6u64
+    // at end of text: empty span
+    let (a5, b5, c5) = delete_span(s, ui.doc.Selection { anchor: s.len(), caret: s.len() }, .Grapheme, true)
+    assert a5 == b5 && b5 == s.len() && c5 == s.len()
+}
+
+test "move_caret and norm_sel" {
+    let s = "abc\ndef"
+    assert move_caret(s, 1u64, .Grapheme, true) == 2u64
+    assert move_caret(s, 5u64, .Line, false) == 4u64
+    assert move_caret(s, 5u64, .Line, true) == 7u64
+    let (lo, hi) = norm_sel(ui.doc.Selection { anchor: 7u64, caret: 2u64 })
+    assert lo == 2u64 && hi == 7u64
+}
+
+test "caret stepping property: right then left over ASCII returns to the start" {
+    verify.property(.{ seed: 67u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let raw = t.utf8(16).replace("\r", " ").replace("\n", " ")
+        let at = raw.floor_char_boundary(raw.len() / 2u64)
+        let right = next_char(raw, at)
+        if right < at || right > raw.len() { return false }
+        if prev_char(raw, right) != at { return false }
+        let wl = word_left(raw, word_right(raw, at))
+        if wl > at { return false }
+        if line_right(raw, at) != raw.len() { return false }
+        if line_left(raw, at) != 0u64 { return false }
+        true
+    }
+}

@@ -14,7 +14,7 @@ priv fn ed_on(mut _d: EditorDoc, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.
 }
 
 @tag("native") test "editor doc renders through v.editor and mirrors inserted text" {
-    let .Some(d) = EditorDoc.open(ui.key("doc"), "# Title\nhello\n".clone()) else { assert false; return }
+    let .Some(d) = EditorDoc.open(ui.key("doc"), "# Title\nhello\n".clone(), ui.key("body")) else { assert false; return }
     assert d.text() == "# Title\nhello\n"
     assert d.rev() == 0u64
     assert d.len() == 14u64
@@ -35,7 +35,7 @@ priv fn ed_on(mut _d: EditorDoc, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.
 }
 
 @tag("native") test "editor doc edits mirror undo and redo in lockstep" {
-    let .Some(d) = EditorDoc.open(ui.key("doc_u"), "hello world".clone()) else { assert false; return }
+    let .Some(d) = EditorDoc.open(ui.key("doc_u"), "hello world".clone(), ui.key("body")) else { assert false; return }
     let w = ui.Scene.open_in<u64>(1u64, 16u64, 360.0, 160.0)
     w.prefer(.Instant)
     let sh = ui.Window.headless(.Dark)
@@ -64,7 +64,7 @@ priv fn ed_on(mut _d: EditorDoc, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.
 }
 
 @tag("native") test "editor doc completes wikilinks at the pane caret with ranked suggestions" {
-    let .Some(d) = EditorDoc.open(ui.key("doc_l"), "See [[kic".clone()) else { assert false; return }
+    let .Some(d) = EditorDoc.open(ui.key("doc_l"), "See [[kic".clone(), ui.key("body")) else { assert false; return }
     let w = ui.Scene.open_in<u64>(1u64, 16u64, 360.0, 160.0)
     w.prefer(.Instant)
     let sh = ui.Window.headless(.Dark)

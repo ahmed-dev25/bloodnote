@@ -65,6 +65,14 @@ pub fn index_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("INSERT INTO notes_fts(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
 }
 
+// Insert-only form for fresh index builds (caller wraps many inserts in one transaction).
+pub fn insert_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
+    let fm = Frontmatter.parse(text)
+    let title = derived_title(Frontmatter.title(fm), key) ?? key.clone()
+    let _ = sql.exec("INSERT INTO notes(key, title, body) VALUES(?, ?, ?)", [sql.text(key.clone()), sql.text(title.clone()), sql.text(text)])?
+    let _ = sql.exec("INSERT INTO notes_fts(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
+}
+
 pub fn remove_note(key: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("DELETE FROM notes WHERE key = ?", [sql.text(key)])?
     let _ = sql.exec("DELETE FROM notes_fts WHERE key = ?", [sql.text(key)])?

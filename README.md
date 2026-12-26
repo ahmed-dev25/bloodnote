@@ -4,7 +4,7 @@
 
 Open any folder of Markdown files — or create a new vault anywhere — and get a clean, live-preview notes workspace with `[[wikilinks]]`, backlinks, instant search, daily notes and tasks. No Electron, no Chromium, no WebView2, no account, no cloud, no subscription.
 
-> **Status: M0–M6 complete; M4 GUI bound to real vaults with a `ui.SharedDocument` editor core, in-app folder browser and autosave; M7 packaging + benchmark harness in the repo (NSIS installer script, CI/release workflows, free SignPath signing wired for when the repo is public).** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone, test status and the honest list of remaining gaps. 105/105 tests pass natively on Windows and in Docker.
+> **Status: native GUI with a real multiline `v.editor` over `ui.SharedDocument` (typing, selection, undo/redo, 600 ms autosave, crash recovery, Markdown preview pane, clickable task checkboxes, `[[` link popup), folder browser, vault/note creation, external-change reload; CLI + sealed MCP; NSIS installer built and verified locally; benchmark harness with first honest numbers.** GitHub release, SignPath signing and comparator benchmarks are left for later (see [`docs/STATUS.md`](docs/STATUS.md) for the live status and the honest list of remaining gaps). 115/115 tests pass natively on Windows and in Docker.
 
 ---
 
@@ -80,7 +80,7 @@ vellum/
 .\dist\vellum.exe examples\demo-vault
 ```
 
-In the GUI: sidebar lists real notes; each body line is an editable field with **Done/Reopen** buttons on task lines; `Ctrl+S` saves (atomic write), edits also autosave after a 600 ms quiet period; `Ctrl+P` opens the palette with **live search**, an **Open vault** path field, persisted recent vaults (`%LOCALAPPDATA%\Vellum\recent.txt`) and a **Browse folders…** in-app folder browser; `Ctrl+D` jumps to the `Daily/` note; `Ctrl+\` shows the real backlinks pane; `Ctrl+B` toggles the sidebar.
+In the GUI the note body is a **real multiline editor** (`v.editor` over `ui.SharedDocument`): type directly into the note; Enter/Space, Backspace/Delete, arrows/Home/End, Shift-selection, `Ctrl+A/C/X/V`, `Ctrl+Z`/`Ctrl+Y` work, and the buffer **autosaves 600 ms after you stop typing** (atomic write); `Ctrl+S` saves immediately, and unsaved buffers are snapshotted to `%LOCALAPPDATA%\Vellum\recovery.txt` and offered for recovery on the next launch. `Ctrl+E` toggles the **Markdown preview pane** (headings, lists, code, quotes, rules; task checkboxes render as buttons that toggle `- [ ]` ⇄ `- [x]` in the file). Typing `[[` opens a **link-completion popup** (click a suggestion). `Ctrl+P` opens the palette with **live search**, a vault path field, **Open vault**, **New vault** / **New vault here**, persisted recent vaults (`%LOCALAPPDATA%\Vellum\recent.txt`) and an in-app **folder browser**; **+ New note** creates `Untitled`, `Untitled 1`, …; `Ctrl+D` jumps to the `Daily/` note; `Ctrl+\` shows the backlinks pane; `Ctrl+B` toggles the sidebar. Edits made outside Vellum are picked up by a 3 s rescan (clean buffers reload; dirty buffers are kept and the status bar says so).
 
 Binaries are built by `pwsh -File scripts/build.ps1` into `dist\` (`vellum.exe`, `vellum.com`).
 

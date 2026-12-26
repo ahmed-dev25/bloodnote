@@ -1,0 +1,145 @@
+namespace vellum
+
+// Live-preview block model (M4). Pure Markdown -> styled lines for the GUI's
+// preview pane. This is deliberately a small, predictable reader for the
+// block kinds that matter when reading notes (headings, lists, tasks, quotes,
+// fenced code, rules, body text) and it flattens inline syntax (wikilinks,
+// Markdown links, bold/strike/code markers) into plain readable text.
+// Everything is pure, so the renderer is unit- and property-testable.
+
+@derive(Eq, Copy)
+pub enum BlockKind {
+    H1
+    H2
+    H3
+    Body
+    Bullet
+    TaskOpen
+    TaskDone
+    Quote
+    Code
+    Rule
+}
+
+pub struct PreviewLine {
+    pub kind: BlockKind,
+    pub text: str
+    pub line: u64,
+}
+
+fn wikilink_label(inner: str) -> str {
+    let bar = try { inner.find("|")? } catch { e => inner.len() }
+    if bar < inner.len() { return inner[bar + 1u64..inner.len()].trim().clone() }
+    let hash = try { inner.find("#")? } catch { e => inner.len() }
+    if hash < inner.len() {
+        let before = inner[0u64..hash].trim().clone()
+        let after = inner[hash + 1u64..inner.len()].trim().clone()
+        if before.is_empty() { return after }
+        return before
+    }
+    inner.trim().clone()
+}
+
+// Flattens inline Markdown to plain display text:
+//   [[Note|alias]] -> alias, [[Note#Heading]] -> Note, [[#Heading]] -> Heading, [[Note]] -> Note
+//   [label](url) -> label; **bold**, ~~strike~~ and `code` markers are removed.
+pub fn inline_plain(src: str) -> str {
+    let s = src.clone()
+    let guard = 0u64
+    while guard < 256u64 {
+        let open = try { s.find("[[")? } catch { e => s.len() }
+        if open >= s.len() { break }
+        let rel = try { s.find_from("]]", open + 2u64)? } catch { e => s.len() }
+        if rel >= s.len() { break }
+        let label = wikilink_label(s[open + 2u64..rel].clone())
+        s = std.text.join([s[0u64..open].clone(), label, s[rel + 2u64..s.len()].clone()], "")
+    }
+    let guard2 = 0u64
+    while guard2 < 256u64 {
+        let lb = try { s.find("[")? } catch { e => s.len() }
+        if lb >= s.len() { break }
+        let rb = try { s.find_from("](", lb + 1u64)? } catch { e => s.len() }
+        if rb >= s.len() { break }
+        let rp = try { s.find_from(")", rb + 2u64)? } catch { e => s.len() }
+        if rp >= s.len() { break }
+        let label = s[lb + 1u64..rb].clone()
+        s = std.text.join([s[0u64..lb].clone(), label, s[rp + 1u64..s.len()].clone()], "")
+    }
+    s.replace("**", "").replace("~~", "").replace("`", "")
+}
+
+// Number of leading '#' when the line is an ATX heading (`#`..`######` + space), else 0.
+fn heading_level(t: str) -> u64 {
+    let n = 0u64
+    while n < t.len() && n < 7u64 && t.byte(n) == 35u8 { n += 1u64 }
+    if n >= 1u64 && n <= 6u64 && n < t.len() && t.byte(n) == 32u8 { n } else { 0u64 }
+}
+
+pub fn render_markdown(src: str, limit: u64) -> Vec<PreviewLine> {
+    let out: Vec<PreviewLine> = []
+    if limit == 0u64 { return out }
+    let fm = Frontmatter.parse(src)
+    let body = if fm.has { src[fm.body_start..src.len()] } else { src }
+    let lines = body.lines()
+    let in_code = false
+    let base_line = 0u64
+    let bi = 0u64
+    let limit_b = if fm.has { fm.body_start } else { 0u64 }
+    while bi < limit_b && bi < src.len() {
+        if src.byte(bi) == 10u8 { base_line += 1u64 }
+        bi += 1u64
+    }
+    let i = 0u64
+    while i < lines.len() && out.len() < limit {
+        let raw = lines[i]
+        let t = raw.trim()
+        if in_code {
+            if t.starts_with("```") {
+                in_code = false
+            } else {
+                out.push(PreviewLine { kind: .Code, text: t.clone(), line: base_line + i })
+            }
+            i += 1u64
+            continue
+        }
+        if t.starts_with("```") {
+            in_code = true
+        } else if t.is_empty() {
+            // blank lines only separate blocks in the source
+        } else if heading_level(t) > 0u64 {
+            let hl = heading_level(t)
+            let kind = if hl == 1u64 { BlockKind.H1 } else if hl == 2u64 { BlockKind.H2 } else { BlockKind.H3 }
+            out.push(PreviewLine { kind: kind, text: inline_plain(t[hl + 1u64..t.len()].trim().clone()), line: base_line + i })
+        } else if t == "---" || t == "***" || t == "___" {
+            out.push(PreviewLine { kind: .Rule, text: "".clone(), line: base_line + i })
+        } else if t.starts_with("- [ ] ") || t.starts_with("* [ ] ") {
+            out.push(PreviewLine { kind: .TaskOpen, text: inline_plain(t[6u64..t.len()].trim().clone()), line: base_line + i })
+        } else if t.starts_with("- [x] ") || t.starts_with("- [X] ") || t.starts_with("* [x] ") || t.starts_with("* [X] ") {
+            out.push(PreviewLine { kind: .TaskDone, text: inline_plain(t[6u64..t.len()].trim().clone()), line: base_line + i })
+        } else if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+            out.push(PreviewLine { kind: .Bullet, text: inline_plain(t[2u64..t.len()].trim().clone()), line: base_line + i })
+        } else if t.starts_with("> ") {
+            out.push(PreviewLine { kind: .Quote, text: inline_plain(t[2u64..t.len()].trim().clone()), line: base_line + i })
+        } else {
+            out.push(PreviewLine { kind: .Body, text: inline_plain(t.clone()), line: base_line + i })
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Display text for a preview line (adds list/task/quote markers).
+pub fn preview_text(line: PreviewLine) -> str {
+    match line.kind {
+        .TaskOpen => std.text.join(["[ ]  ", line.text.clone()], ""),
+        .TaskDone => std.text.join(["[x]  ", line.text.clone()], ""),
+        .Bullet => std.text.join(["•  ", line.text.clone()], ""),
+        .Quote => std.text.join(["│  ", line.text.clone()], ""),
+        .Rule => "────────────────────".clone(),
+        .Code => std.text.join(["    ", line.text.clone()], ""),
+        .H1 => line.text.clone(),
+        .H2 => line.text.clone(),
+        .H3 => line.text.clone(),
+        .Body => line.text.clone(),
+    }
+}

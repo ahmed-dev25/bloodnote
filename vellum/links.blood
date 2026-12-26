@@ -26,11 +26,57 @@ fn is_embed_at(text: str, link_start: u64) -> bool {
     link_start > 0u64 && text.byte(link_start - 1u64) == 33u8
 }
 
+// Resolve an already-normalised, ASCII-lowercased link target against precomputed
+// lowercase keys. Same Tier-1 rule as resolve_short_path (exact wins, then shortest
+// suffix on a "/" boundary, lexicographic tie-break) but without rebuilding lowercase
+// copies of every key for every link, which kept 10k-note vaults quadratic.
+fn resolve_low(low_needle: str, keys: [str], low_keys: [str]) -> Option<str> {
+    let best: Option<str> = .None
+    let best_low = "".clone()
+    let best_len = 0u64
+    let found = false
+    let i = 0u64
+    while i < keys.len() {
+        let low_key = low_keys[i]
+        let key = keys[i]
+        let exact = low_key == low_needle
+        let suffix = !exact &&
+            low_key.len() >= low_needle.len() + 1u64 &&
+            low_key.ends_with(low_needle) &&
+            low_key.byte(low_key.len() - low_needle.len() - 1u64) == 47u8
+        if exact || suffix {
+            let better = if !found {
+                true
+            } else if exact && best_low != low_needle {
+                true
+            } else if !exact && best_low == low_needle {
+                false
+            } else if key.len() < best_len {
+                true
+            } else if key.len() == best_len && low_key < best_low {
+                true
+            } else {
+                false
+            }
+            if better {
+                best = .Some(key.clone())
+                best_low = low_key.clone()
+                best_len = key.len()
+                found = true
+            }
+        }
+        i += 1u64
+    }
+    best
+}
+
 pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
     let keys: Vec<str> = []
+    let low_keys: Vec<str> = []
     let n = 0u64
     while n < notes.len() {
         keys.push(notes[n].key.clone())
+        low_keys.push(ascii_lower(notes[n].key)?)
         n += 1u64
     }
     let edges: Vec<LinkEdge> = []
@@ -43,7 +89,8 @@ pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
         while li < links.len() {
             let l = links[li]
             if !l.target.is_empty() {
-                let resolved = resolve_short_path(l.target, keys)?
+                let raw_low = ascii_lower(normalize_key(l.target)?)?
+                let resolved: Option<str> = if raw_low.is_empty() { Option<str>.None } else { resolve_low(raw_low, keys.view_of(), low_keys.view_of()) }
                 match resolved {
                     .Some(k) => edges.push(LinkEdge {
                         source: doc.key.clone(),

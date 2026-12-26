@@ -38,13 +38,21 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
     vellum.init_schema()?
     vellum.clear_all()?
     let keys = vellum.scan_markdown(root)?
-    let i = 0u64
-    while i < keys.len() {
-        let text = vellum.read_note(root, keys[i].clone())?
-        vellum.index_note(keys[i].clone(), text)?
-        i += 1u64
-    }
-    keys.len()
+    // One transaction for the whole rebuild: without it every INSERT autocommits and
+    // the in-memory FTS rebuild of 10k notes takes longer than a minute.
+    let root2 = root.clone()
+    sql.tx(|mut t: sql.Tx| -> u64 {
+        let tid: u64 = t.id()
+        provide { sql.InTx(tid) } {
+            let i = 0u64
+            while i < keys.len() {
+                let text = vellum.read_note(root2.clone(), keys[i].clone())?
+                vellum.insert_note(keys[i].clone(), text)?
+                i += 1u64
+            }
+        }
+        keys.len()
+    })?
 }
 
 pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { std.Malformed, std.sys.IoError, sql.Error } {
