@@ -77,6 +77,16 @@ pub enum Msg {
     CloseFind,
     ToggleHelp,
     ToggleCaptureTarget,
+    ToggleNewFolder,
+    ToggleRenameFolder,
+    ToggleDeleteFolder,
+    FolderChanged(str),
+    FolderSubmit,
+    TaskFilterChanged(str),
+    ToggleTaskGroup,
+    SaveCurrentSearch,
+    RunSavedSearch(u64),
+    DeleteSavedSearch(u64),
 }
 
 @derive(Eq)
@@ -134,6 +144,13 @@ pub struct AppState {
     pub find_query: str = ""
     pub help_open: bool = false
     pub capture_target: str = "Inbox"
+    pub folder_open: bool = false
+    pub folder_mode: u8 = 0
+    pub folder_text: str = ""
+    pub folder_armed: bool = false
+    pub tasks_filter: str = ""
+    pub tasks_group: bool = false
+    pub saved_searches: Vec<str> = []
     pub dark: bool = true,
 }
 
@@ -182,7 +199,11 @@ pub struct Gui {
     pub find_pos: u64 = 0u64
     pub find_total: u64 = 0u64
     pub find_focus: bool = false
-    pub rename_focus: bool = false,
+    pub rename_focus: bool = false
+    pub folder_focus: bool = false
+    pub md_links: Vec<OutLink> = []
+    pub md_links_dirty: bool = true
+    pub last_md_links_ms: u64 = 0u64,
 }
 
 // One decoded preview image (BMP): uploaded texture id and display size in points.
@@ -269,12 +290,18 @@ pub fn rename_field() -> ui.Id {
     ui.key("root").child("main").child("editor_col").child("rename_field")
 }
 
+// Key path of the folder prompt field (new folder / rename folder).
+pub fn folder_field() -> ui.Id {
+    ui.key("root").child("main").child("editor_col").child("folder_field")
+}
+
 // Which field the editor focus returns to after an overlay closes or an action
-// asks for a refocus: palette search, find, rename, or the note body.
+// asks for a refocus: palette search, find, rename, folder prompt, or the note body.
 pub fn refocus_target(g: Gui) -> ui.Id {
     if g.app.palette_open { return search_field() }
     if g.app.find_open && g.find_focus { return find_field() }
     if g.app.rename_open && g.rename_focus { return rename_field() }
+    if g.app.folder_open && g.folder_focus { return folder_field() }
     body_field()
 }
 
@@ -544,6 +571,83 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             }
         }
         .ToggleCaptureTarget => s.capture_target = if s.capture_target == "daily" { "Inbox" } else { "daily" }
+        .ToggleNewFolder => {
+            if s.folder_open && s.folder_mode == 1u8 {
+                s.folder_open = false
+                s.folder_text = ""
+                s.folder_armed = false
+            } else {
+                s.folder_open = true
+                s.folder_mode = 1u8
+                s.folder_text = ""
+                s.folder_armed = false
+                s.palette_open = false
+                s.find_open = false
+                s.help_open = false
+                s.rename_open = false
+                s.picker_open = false
+            }
+        }
+        .ToggleRenameFolder => {
+            if s.folder_open && s.folder_mode == 2u8 {
+                s.folder_open = false
+                s.folder_text = ""
+                s.folder_armed = false
+            } else {
+                s.folder_open = true
+                s.folder_mode = 2u8
+                s.folder_text = parent_folder(s.selected_key())
+                s.folder_armed = false
+                s.palette_open = false
+                s.find_open = false
+                s.help_open = false
+                s.rename_open = false
+                s.picker_open = false
+            }
+        }
+        .ToggleDeleteFolder => {
+            if s.folder_open && s.folder_mode == 3u8 {
+                s.folder_open = false
+                s.folder_text = ""
+                s.folder_armed = false
+            } else {
+                s.folder_open = true
+                s.folder_mode = 3u8
+                s.folder_text = parent_folder(s.selected_key())
+                s.folder_armed = false
+                s.palette_open = false
+                s.find_open = false
+                s.help_open = false
+                s.rename_open = false
+                s.picker_open = false
+            }
+        }
+        .FolderChanged(t) => {
+            s.folder_text = t
+            s.folder_armed = false
+        }
+        .FolderSubmit => {}
+        .TaskFilterChanged(q) => s.tasks_filter = q
+        .ToggleTaskGroup => s.tasks_group = !s.tasks_group
+        .SaveCurrentSearch => {}
+        .RunSavedSearch(i) => {
+            if i < s.saved_searches.len() {
+                s.query = saved_search_query(s.saved_searches[i].clone())
+                s.palette_open = true
+                s.palette_mode = 0u8
+                s.hit_sel = 0u64
+                s.picker_open = false
+                s.find_open = false
+                s.help_open = false
+                s.folder_open = false
+            }
+        }
+        .DeleteSavedSearch(i) => {
+            if i < s.saved_searches.len() {
+                let nm = saved_search_name(s.saved_searches[i].clone())
+                s.saved_searches = remove_saved_search(s.saved_searches.view_of(), nm)
+            }
+        }
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
             if !s.notes.is_empty() { switch_note(mut s, (s.selected + 1u64) % s.notes.len()) }
@@ -599,6 +703,9 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             s.find_open = false
             s.find_query = ""
             s.help_open = false
+            s.folder_open = false
+            s.folder_armed = false
+            s.folder_text = ""
         }
         .ToggleTheme => s.dark = !s.dark
         .TogglePreview => s.preview = !s.preview
@@ -814,8 +921,17 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     if !g.preview_ready || g.preview_rev != g.editor.rev() {
         g.preview = render_markdown(cur.clone(), 400u64)
         g.outline_cache = outline(cur.clone())
+        g.md_links_dirty = true
         g.preview_rev = g.editor.rev()
         g.preview_ready = true
+    }
+    // Standard Markdown links `[label](Note.md#H)` for LINKS IN THIS NOTE are
+    // parsed on a short debounce (only while preview is open), never per frame.
+    if g.app.preview && g.md_links_dirty && now >= g.last_md_links_ms + 250u64 {
+        let ks = note_keys(g.app.notes.view_of())
+        g.md_links = standard_note_links(cur.clone(), ks.view_of())
+        g.md_links_dirty = false
+        g.last_md_links_ms = now
     }
     let sel = g.editor.selection()
     let sig = g.editor.rev() * 1000003u64 + sel.caret
@@ -1111,6 +1227,11 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let is_close_find = msg == .CloseFind
     let msg_close_palette = msg == .ClosePalette
     let msg_toggle_rename = msg == .ToggleRename
+    let is_folder_submit = msg == .FolderSubmit
+    let msg_folder_toggle = msg == .ToggleNewFolder || msg == .ToggleRenameFolder || msg == .ToggleDeleteFolder
+    let is_save_search = msg == .SaveCurrentSearch
+    let is_del_search = msg is .DeleteSavedSearch(_)
+    let is_run_search = msg is .RunSavedSearch(_)
     let settings_msg = msg == .ToggleTheme || msg == .ToggleSidebar || msg == .TogglePreview || msg == .ToggleSplit || msg == .SidebarWider || msg == .SidebarNarrower || msg is .ToggleFolder(_) || msg is .SetDailyFolder(_) || msg == .ToggleCaptureTarget
     let was_pal = g.app.palette_open
     if drive_target is .Some(p) {
@@ -1210,7 +1331,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     }
     if open_task is .Some(i) && g.tasks_cache.len() > 0u64 {
         if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
-        let shown = sort_tasks_due(task_tab_items(g.tasks_cache.view_of(), g.app.tasks_tab, g.today.clone()))
+        let shown = shown_tasks(g.tasks_cache.view_of(), g.app.tasks_tab, g.today.clone(), g.app.tasks_filter.clone(), g.app.tasks_group)
         if shown.is_empty() { return cmds }
         let task = shown[i % shown.len()].clone()
         match index_of_key(g.app.notes.view_of(), task.key.clone()) {
@@ -1227,7 +1348,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         return cmds
     }
     if complete_task is .Some(i) && g.tasks_cache.len() > 0u64 {
-        let shown = sort_tasks_due(task_tab_items(g.tasks_cache.view_of(), g.app.tasks_tab, g.today.clone()))
+        let shown = shown_tasks(g.tasks_cache.view_of(), g.app.tasks_tab, g.today.clone(), g.app.tasks_filter.clone(), g.app.tasks_group)
         if shown.is_empty() { return cmds }
         let task = shown[i % shown.len()].clone()
         let text = note_text_for(g.app.docs.view_of(), task.key.clone())
@@ -1387,12 +1508,123 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         g.refocus = true
     }
     if !g.app.rename_open { g.rename_focus = false }
+    if msg_folder_toggle && g.app.folder_open {
+        g.folder_focus = true
+        g.refocus = true
+    }
+    if !g.app.folder_open { g.folder_focus = false }
+    if is_save_search && g.app.palette_open && g.app.palette_mode == 0u8 && !g.app.query.trim().is_empty() {
+        g.app.saved_searches = upsert_saved_search(g.app.saved_searches.view_of(), g.app.query.clone(), g.app.query.clone())
+        g.app.status = "saved search"
+        save_settings(g.data_dir.clone(), g.app.clone())
+    }
+    if is_del_search {
+        g.app.status = "deleted saved search"
+        save_settings(g.data_dir.clone(), g.app.clone())
+    }
+    if is_run_search { g.refocus = true }
     if settings_msg { save_settings(g.data_dir.clone(), g.app.clone()) }
     if opens_panels {
         g.index_dirty = true
         g.last_index_ms = 0u64
         g.tasks_dirty = true
         g.last_tasks_ms = 0u64
+    }
+    if is_folder_submit {
+        let mode = g.app.folder_mode
+        let typed = g.app.folder_text.trim().clone()
+        let parent = parent_folder(g.app.selected_key())
+        if mode == 1u8 {
+            if typed.is_empty() {
+                g.app.status = "type a folder name"
+            } else {
+                let target = if typed.contains("/") || parent.is_empty() { typed.clone() } else { std.text.join([parent.clone(), "/", typed.clone()], "") }
+                let made = try { create_folder(g.app.vault_root.clone(), target.clone())? } catch { e => "" }
+                if !made.is_empty() {
+                    g.app.status = std.text.join(["created folder ", made.clone()], "")
+                    g.app.folder_open = false
+                    g.app.folder_text = ""
+                    g.folder_focus = false
+                    g.refocus = true
+                } else {
+                    g.app.status = "could not create folder"
+                }
+            }
+        } else if mode == 2u8 {
+            if parent.is_empty() {
+                g.app.status = "note is at the vault root (no folder to rename)"
+            } else if typed.is_empty() {
+                g.app.status = "type a folder name"
+            } else {
+                let new_folder = if typed.contains("/") { typed.clone() } else {
+                    match parent_key(parent.clone()) {
+                        .Some(above) => std.text.join([above, "/", typed.clone()], ""),
+                        .None => typed.clone(),
+                    }
+                }
+                if new_folder == parent {
+                    g.app.status = "folder name unchanged"
+                    g.app.folder_open = false
+                    g.app.folder_text = ""
+                    g.folder_focus = false
+                    g.refocus = true
+                } else {
+                    let exists = try { folder_exists(g.app.vault_root.clone(), new_folder.clone())? } catch { e => true }
+                    if exists {
+                        g.app.status = std.text.join(["a folder named ", new_folder, " already exists"], "")
+                    } else {
+                        let renamed: Option<u64> = try { .Some(rename_folder(g.app.vault_root.clone(), parent.clone(), new_folder.clone())?) } catch { e => .None }
+                        match renamed {
+                            .Some(n) => {
+                                let old_key = g.app.selected_key()
+                                let rest = old_key[parent.len() + 1u64..old_key.len()].clone()
+                                let new_key = std.text.join([new_folder.clone(), "/", rest], "")
+                                let _ = refresh_docs(mut g)
+                                match index_of_key(g.app.notes.view_of(), new_key.clone()) {
+                                    .Some(ix) => {
+                                        g.app.history = []
+                                        g.app.hist_pos = 0u64
+                                        switch_note(mut g.app, ix)
+                                        g.autosave = Autosave {}
+                                    }
+                                    .None => {}
+                                }
+                                g.app.status = std.text.join(["renamed folder to ", new_folder.clone(), " (", std.text.show(n), " links updated)"], "")
+                                g.app.folder_open = false
+                                g.app.folder_text = ""
+                                g.folder_focus = false
+                                take_jump(mut g)
+                            }
+                            .None => g.app.status = "rename folder failed",
+                        }
+                    }
+                }
+            }
+        } else if mode == 3u8 {
+            if !g.app.folder_armed {
+                g.app.folder_armed = true
+                g.app.status = "press Delete folder again to confirm"
+            } else if parent.is_empty() {
+                g.app.status = "note is at the vault root (no folder to delete)"
+            } else {
+                let deleted: Option<u64> = try { .Some(delete_folder(g.app.vault_root.clone(), parent.clone())?) } catch { e => .None }
+                match deleted {
+                    .Some(n) => {
+                        let _ = refresh_docs(mut g)
+                        switch_note(mut g.app, g.app.selected)
+                        take_jump(mut g)
+                        g.autosave = Autosave {}
+                        g.app.status = std.text.join(["deleted folder ", parent.clone(), " (", std.text.show(n), " notes)"], "")
+                        g.app.folder_open = false
+                        g.app.folder_text = ""
+                        g.app.folder_armed = false
+                        g.folder_focus = false
+                    }
+                    .None => g.app.status = "delete folder failed",
+                }
+            }
+        }
+        return cmds
     }
     if is_rename_submit {
         let old_key = g.app.selected_key()
@@ -1862,6 +2094,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 91u32 }, ui.Mods { ctrl: true }, .NavBack)
         v.key(ui.KeyIn.Char { ch: 93u32 }, ui.Mods { ctrl: true }, .NavForward)
         v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { ctrl: true }, .NewNote)
+        v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { ctrl: true, shift: true }, .ToggleNewFolder)
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .ToggleFind)
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { ctrl: true, shift: true }, .OpenSearch)
         v.key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, .ToggleRename)
@@ -1943,7 +2176,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         v.text("help_1", "Ctrl+O quick switch · Ctrl+P palette · Ctrl+Shift+F search vault", ui.StyleId.none())
                         v.text("help_2", "Ctrl+N new note · F2 rename (Enter applies, Esc cancels) · Ctrl+S save", ui.StyleId.none())
                         v.text("help_3", "Ctrl+F find in note (Enter next, Esc close) · Enter continues lists · Tab indent · Shift+Tab outdent", ui.StyleId.none())
-                        v.text("help_4", "Ctrl+D daily note · Ctrl+T tasks (All/Inbox/Today) · Ctrl+Shift+C quick capture", ui.StyleId.none())
+                        v.text("help_4", "Ctrl+D daily note · Ctrl+T tasks (tabs, filter, group) · Ctrl+Shift+C quick capture · Ctrl+Shift+N new folder", ui.StyleId.none())
                         v.text("help_5", "Ctrl+E preview · Ctrl+\\ backlinks · Ctrl+B sidebar · Ctrl+[ / Ctrl+] history", ui.StyleId.none())
                         v.text("help_6", "Esc closes palette/find/rename/help · F1 toggles this list", muted)
                         v.button("help_close", "Close (Esc)", .ClosePalette)
@@ -1951,9 +2184,24 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                 }
                 if s.rename_open {
                     v.row("rename_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
-                        v.field("rename_field", "New note name", s.rename_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .RenameChanged(q) })
+                        v.field("rename_field", "New note name or folder/Name (moves, updates [[links]])", s.rename_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .RenameChanged(q) })
                         v.button("rename_submit", "Rename (updates [[links]])", .RenameSubmit)
                         v.button("rename_cancel", "Cancel", .ToggleRename)
+                    }
+                }
+                if s.folder_open {
+                    let parent_now = parent_folder(s.selected_key())
+                    let flabel = if s.folder_mode == 1u8 { "New folder (relative to current folder)" } else { "Folder name" }
+                    let fbtn = if s.folder_mode == 1u8 { "Create folder" } else if s.folder_mode == 2u8 { "Rename folder" } else if s.folder_armed { "Confirm delete folder" } else { "Delete folder" }
+                    v.row("folder_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
+                        if s.folder_mode == 3u8 {
+                            let ftxt = if parent_now.is_empty() { "Folder: (vault root)" } else { std.text.join(["Delete folder: ", parent_now.clone()], "") }
+                            v.text("folder_target", ftxt, muted)
+                        } else {
+                            v.field("folder_field", flabel, s.folder_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .FolderChanged(q) })
+                        }
+                        v.button("folder_submit", fbtn, .FolderSubmit)
+                        v.button("folder_cancel", "Cancel", .ClosePalette)
                     }
                 }
                 if s.capture_open {
@@ -1968,9 +2216,13 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     }
                 }
                 if s.tasks_open {
+                    v.row("task_controls", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
+                        v.field("tasks_filter", "Filter tasks (#tag, @note, text)", s.tasks_filter.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .TaskFilterChanged(q) })
+                        v.button("tasks_group", if s.tasks_group { "Grouped by file" } else { "Sorted by due" }, .ToggleTaskGroup)
+                    }
                     v.col("tasks_list", ui.Box { gap: 4.0, style: side }) { mut v =>
                         let all_tasks = g.tasks_cache.clone()
-                        let shown = sort_tasks_due(task_tab_items(all_tasks.view_of(), s.tasks_tab, g.today.clone()))
+                        let shown = shown_tasks(all_tasks.view_of(), s.tasks_tab, g.today.clone(), s.tasks_filter.clone(), s.tasks_group)
                         v.row("task_tabs", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                             v.text("tasks_label", "OPEN TASKS — ${std.text.show(shown.len())}", muted)
                             let tab = 0u64
@@ -2007,6 +2259,23 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     } else {
                         v.field("search", "Search notes (Up/Down, Enter opens, Esc closes)", s.query.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .SearchChanged(q) })
                     }
+                    if !quick && s.saved_searches.len() > 0u64 {
+                        v.row("saved_row", ui.Box { gap: 6.0, style: bar, align: .Center }) { mut v =>
+                            v.text("saved_label", "Saved searches:", muted)
+                            let si = 0u64
+                            while si < s.saved_searches.len() && si < 6u64 {
+                                let nm = saved_search_name(s.saved_searches[si].clone())
+                                v.button("saved_${si}", std.text.join(["★ ", nm], ""), .RunSavedSearch(si))
+                                v.button("saved_del_${si}", "×", .DeleteSavedSearch(si))
+                                si += 1u64
+                            }
+                        }
+                    }
+                    if !quick && !s.query.trim().is_empty() {
+                        v.row("save_search_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            v.button("save_search", "Save this search", .SaveCurrentSearch)
+                        }
+                    }
                     let hits = g.hits.clone()
                     let hsel = if hits.len() == 0u64 { 0u64 } else { s.hit_sel % hits.len() }
                     let h = 0u64
@@ -2034,6 +2303,9 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         v.button("cmd_side_plus", "Sidebar +", .SidebarWider)
                         v.button("cmd_find", "Find (Ctrl+F)", .ToggleFind)
                         v.button("cmd_help", "Keys (F1)", .ToggleHelp)
+                        v.button("cmd_new_folder", "New folder", .ToggleNewFolder)
+                        v.button("cmd_rename_folder", "Rename folder", .ToggleRenameFolder)
+                        v.button("cmd_delete_folder", "Delete folder", .ToggleDeleteFolder)
                         v.button("palette_close", "Close (Esc)", .ClosePalette)
                     }
                     let tmpls: Vec<str> = []
@@ -2093,7 +2365,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                 }
             }
             if s.preview {
-                let outs = outgoing_links(g.link_idx, s.selected_key())
+                let outs = merge_out_links(outgoing_links(g.link_idx, s.selected_key()), g.md_links.view_of(), s.selected_key())
                 v.scroll("preview_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 330.0 }, h: .Fill, gap: 4.0, style: side }, |mut v| {
                     v.text("preview_label", "PREVIEW", muted)
                     let pi = 0u64
@@ -2251,6 +2523,7 @@ pub fn main() -> u8 {
             let was_palette = g.app.palette_open
             let was_find = w.eph.focus == find_field()
             let was_rename = w.eph.focus == rename_field()
+            let was_folder = w.eph.focus == folder_field()
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let z = 0u64
             while z < 32u64 {
@@ -2302,6 +2575,23 @@ pub fn main() -> u8 {
                         if !mm.cmd && !mm.ctrl && !mm.opt {
                             if kk is ui.KeyIn.Enter { ui.dispatch_with(mut w, mut g, .FindNext, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
                             if kk is ui.KeyIn.Escape { ui.dispatch_with(mut w, mut g, .CloseFind, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                        }
+                    }
+                    i += 1u64
+                }
+            }
+            // Folder prompt field: Enter submits, Escape cancels.
+            if was_folder && g.app.folder_open && g.app.folder_mode != 3u8 {
+                let i = 0u64
+                while i < 32u64 {
+                    let e = into[i]
+                    if e.kind == 0u32 { break }
+                    if e.kind == ui.engine.EV_KEY && g.app.folder_open {
+                        let kk = ui.engine.mac_key(e.a)
+                        let mm = ui.engine.mac_mods(e.mods)
+                        if !mm.cmd && !mm.ctrl && !mm.opt {
+                            if kk is ui.KeyIn.Enter { ui.dispatch_with(mut w, mut g, .FolderSubmit, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                            if kk is ui.KeyIn.Escape { ui.dispatch_with(mut w, mut g, .ClosePalette, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
                         }
                     }
                     i += 1u64

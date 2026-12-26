@@ -102,3 +102,29 @@ test "outgoing_links keeps heading anchors for linked targets" {
     // outgoing_keys still lists distinct keys
     assert outgoing_keys(idx2, "A").len() == 1u64
 }
+test "standard_note_links resolves markdown links and merge_out_links dedups with wiki links" {
+    let docs: Vec<NoteDoc> = [
+        NoteDoc { key: "Index", text: "[Plan](Projects/Plan.md#SecA) [Pic](pic.png) [Ext](https://x) [Self](Index.md) [Plain](Reading.md) and [[Reading|book]]" },
+        NoteDoc { key: "Projects/Plan", text: "## SecA\n" },
+        NoteDoc { key: "Reading", text: "read\n" },
+    ]
+    let keys: Vec<str> = ["Index", "Projects/Plan", "Reading"]
+    let md = standard_note_links(docs[0u64].text, keys.view_of())
+    // Plan, Self (resolves to Index), Reading; pic.png is not a note, external skipped
+    assert md.len() == 3u64
+    assert md[0u64].key == "Projects/Plan" && md[0u64].heading == "SecA"
+    assert md[1u64].key == "Index"
+    assert md[2u64].key == "Reading"
+    let idx = LinkIndex.build(docs.view_of())?
+    let wiki = outgoing_links(idx, "Index")
+    assert wiki.len() == 1u64 && wiki[0u64].key == "Reading"
+    let merged = merge_out_links(wiki, md, "Index")
+    assert merged.len() == 2u64
+    assert merged[0u64].key == "Reading"
+    assert merged[1u64].key == "Projects/Plan" && merged[1u64].heading == "SecA"
+    // a heading on the later duplicate fills an empty anchor
+    let wiki2: Vec<OutLink> = [OutLink { key: "Reading", heading: "" }]
+    let md2: Vec<OutLink> = [OutLink { key: "Reading", heading: "Top" }]
+    let m2 = merge_out_links(wiki2.view_of(), md2.view_of(), "Index")
+    assert m2.len() == 1u64 && m2[0u64].heading == "Top"
+}

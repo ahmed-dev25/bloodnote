@@ -211,3 +211,166 @@ test "open-search, help and close-palette transitions are pure state changes" {
     apply(mut t, .ToggleCaptureTarget)
     assert t.capture_target == "Inbox"
 }
+
+@tag("native") test "folder prompts: new folder, rename folder with link rewrite, two-step delete folder" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Projects/Plan", "plan body")?
+        write_note("v", "Index", "see [[Projects/Plan]]")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // select the note inside Projects so folder actions target that folder
+        let pix = index_of_key(g.app.notes.view_of(), "Projects/Plan") ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(pix), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Projects/Plan"
+        // new folder with a slash is vault-relative; a plain name is relative to the current folder
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleNewFolder, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.folder_open && g.app.folder_mode == 1u8 && g.folder_focus
+        let _ = ui.dispatch_with(mut w, mut g, .FolderChanged("Archive/2026"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert folder_exists("v", "Archive/2026")? && g.app.status == "created folder Archive/2026"
+        assert !g.app.folder_open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleNewFolder, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderChanged("Sub"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert folder_exists("v", "Projects/Sub")?
+        // rename folder: prefilled with the current note's folder; links are rewritten
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleRenameFolder, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.folder_open && g.app.folder_mode == 2u8 && g.app.folder_text == "Projects"
+        let _ = ui.dispatch_with(mut w, mut g, .FolderChanged("Work"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Work/Plan"
+        assert read_note("v", "Index")?.contains("[[Work/Plan]]")
+        assert g.app.status.contains("renamed folder to Work (1 links updated)")
+        assert folder_exists("v", "Work/Sub")?
+        // conflict: renaming onto an existing folder keeps the prompt open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleRenameFolder, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderChanged("Archive"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.status.contains("already exists") && g.app.folder_open
+        let _ = ui.dispatch_with(mut w, mut g, .ClosePalette, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.folder_open
+        // delete folder asks for a second confirmation
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleDeleteFolder, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.folder_open && g.app.folder_mode == 3u8 && g.app.folder_text == "Work" && !g.app.folder_armed
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.folder_armed && g.app.status == "press Delete folder again to confirm"
+        assert folder_exists("v", "Work")?
+        let _ = ui.dispatch_with(mut w, mut g, .FolderSubmit, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert !folder_exists("v", "Work")?
+        assert g.app.status == "deleted folder Work (1 notes)"
+        assert g.app.selected_key() == "Index"
+    }
+}
+
+@tag("native") test "task overlay filter and grouping steer OpenTask to the visible rows" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "# Inbox\n- [ ] beta task\n")?
+        write_note("v", "Work", "# Work\nline one\n- [ ] alpha task\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTasks, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1000u64)
+        assert g.tasks_cache.len() == 2u64
+        // filter to Work tasks; the only visible row is OpenTask(0)
+        let _ = ui.dispatch_with(mut w, mut g, .TaskFilterChanged("@work"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.tasks_filter == "@work"
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTaskGroup, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.tasks_group
+        let _ = ui.dispatch_with(mut w, mut g, .OpenTask(0u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Work"
+        let caret = g.editor.selection().caret
+        assert g.editor.text()[caret..caret + 7u64].clone() == "- [ ] a"
+        // grouping is by note key: with no filter the cache order is Inbox then Work either way
+        let _ = ui.dispatch_with(mut w, mut g, .TaskFilterChanged("task"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        // a filter with no matches leaves the buttons harmless
+        let _ = ui.dispatch_with(mut w, mut g, .TaskFilterChanged("zzz"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .OpenTask(0u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.selected_key() == "Work"
+    }
+}
+
+@tag("native") test "saved searches persist to state.json, run with one click, and delete" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "alpha body")?
+        write_note("v", "Beta", "beta gamma release")?
+        std.sys.Fs.make_dir_all("data/")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data/"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .TogglePalette, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SearchChanged("beta"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SaveCurrentSearch, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.saved_searches.len() == 1u64 && g.app.status == "saved search"
+        assert saved_search_name(g.app.saved_searches[0u64].clone()) == "beta"
+        let st = load_settings("data/")
+        assert st.saved_searches.len() == 1u64 && saved_search_query(st.saved_searches[0u64].clone()) == "beta"
+        // change the query, then re-run the saved search
+        let _ = ui.dispatch_with(mut w, mut g, .SearchChanged("alpha"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .ClosePalette, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .RunSavedSearch(0u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.palette_open && g.app.palette_mode == 0u8 && g.app.query == "beta"
+        sync_turn(mut g, 1000u64)
+        assert g.hits.len() == 1u64 && g.hits[0u64].key == "Beta"
+        // delete removes it from memory and from state.json
+        let _ = ui.dispatch_with(mut w, mut g, .DeleteSavedSearch(0u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.saved_searches.len() == 0u64 && g.app.status == "deleted saved search"
+        assert load_settings("data/").saved_searches.len() == 0u64
+    }
+}
+
+@tag("native") test "standard Markdown links populate cached outgoing links and jump to headings" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Index", "See [Plan](Projects/Plan.md#SecA) and [Plain](Note.md#^b1).")?
+        write_note("v", "Projects/Plan", "# Body\n## SecA\ntext\n")?
+        write_note("v", "Note", "para one ^b1\nsecond line\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let iix = index_of_key(g.app.notes.view_of(), "Index") ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(iix), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let _ = ui.dispatch_with(mut w, mut g, .TogglePreview, pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1000u64)
+        process_pending(mut w, mut g)
+        sync_turn(mut g, 1100u64)
+        assert g.app.preview && g.md_links.len() == 2u64
+        assert g.md_links[0u64].key == "Projects/Plan" && g.md_links[0u64].heading == "SecA"
+        assert g.md_links[1u64].key == "Note" && g.md_links[1u64].heading == "^b1"
+        // heading anchor
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Projects/Plan", "SecA"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Projects/Plan"
+        let caret = g.editor.selection().caret
+        assert caret == 7u64 && g.editor.text()[caret..caret + 2u64].clone() == "##"
+        // block-ref anchor lands on the line carrying ^b1
+        let _ = ui.dispatch_with(mut w, mut g, .OpenLink("Note", "^b1"), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Note" && g.editor.selection().caret == 0u64
+    }
+}

@@ -170,3 +170,122 @@ pub fn unique_note_key(root: str, base: str) -> str needs { std.sys.Fs } fails {
     }
     clean
 }
+
+// ---- folder operations (SCOPE F2) -----------------------------------------
+
+// True when any path segment is an ignored/hidden folder (.obsidian, .git,
+// dotfiles, node_modules); folder mutations refuse these.
+fn folder_is_protected(folder: str) -> bool {
+    let segs = folder.split("/")
+    let i = 0u64
+    while i < segs.len() {
+        if ignored_dir(segs[i]) { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn folder_exists(root: str, folder: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let f = normalize_key(folder)?
+    if f.is_empty() || folder_is_protected(f.clone()) { return false }
+    std.sys.Fs.exists(child_path(root, f))?
+}
+
+// Creates a folder (and parents) under the vault root. Returns the normalized
+// folder key, or "" when the name is empty or protected.
+pub fn create_folder(root: str, folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let f = normalize_key(folder)?
+    if f.is_empty() || folder_is_protected(f.clone()) { return "" }
+    std.sys.Fs.make_dir_all(child_path(root, f.clone()))?
+    f
+}
+
+// Note keys that live inside `folder` (recursively), before a move/delete.
+pub fn keys_in_folder(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let f = normalize_key(folder)?
+    let out: Vec<str> = []
+    if f.is_empty() { return out }
+    let prefix = std.text.join([f.clone(), "/"], "")
+    let keys = scan_markdown(root)?
+    let i = 0u64
+    while i < keys.len() {
+        if keys[i].starts_with(prefix.clone()) { out.push(keys[i].clone()) }
+        i += 1u64
+    }
+    out
+}
+
+// Renames/moves a folder on disk and rewrites every wikilink across the vault
+// that pointed at notes inside it. Returns the number of notes rewritten; 0 when
+// the source folder is missing or the target is inside itself.
+pub fn rename_folder(root: str, old_folder: str, new_folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let a = normalize_key(old_folder)?
+    let b = normalize_key(new_folder)?
+    if a.is_empty() || b.is_empty() || a == b { return 0u64 }
+    if folder_is_protected(a.clone()) || folder_is_protected(b.clone()) { return 0u64 }
+    let a_prefix = std.text.join([a.clone(), "/"], "")
+    let b_prefix = std.text.join([b.clone(), "/"], "")
+    if b.starts_with(a_prefix.clone()) { return 0u64 }
+    let old_path = child_path(root.clone(), a.clone())
+    if !std.sys.Fs.exists(old_path.clone())? { return 0u64 }
+    // remember the notes inside before the move so their links can be rewritten
+    let before = scan_markdown(root.clone())?
+    let moves_old: Vec<str> = []
+    let moves_new: Vec<str> = []
+    let i = 0u64
+    while i < before.len() {
+        let k = before[i].clone()
+        if k.starts_with(a_prefix.clone()) {
+            moves_old.push(k.clone())
+            moves_new.push(std.text.join([b_prefix.clone(), k[a_prefix.len()..k.len()].clone()], ""))
+        }
+        i += 1u64
+    }
+    match parent_key(b.clone()) {
+        .Some(parent) => std.sys.Fs.make_dir_all(child_path(root.clone(), parent))?,
+        .None => {}
+    }
+    std.sys.Fs.rename(old_path, child_path(root.clone(), b.clone()))?
+    let after = scan_markdown(root.clone())?
+    let changed = 0u64
+    let n = 0u64
+    while n < after.len() {
+        let key = after[n].clone()
+        let text = read_note(root.clone(), key.clone())?
+        let cur = text.clone()
+        let edits = 0u64
+        let m = 0u64
+        while m < moves_old.len() {
+            let r = rewrite_links(cur.clone(), moves_old[m].clone(), moves_new[m].clone(), after.view_of())?
+            let (next, cnt) = r
+            cur = next
+            edits += cnt
+            m += 1u64
+        }
+        if edits > 0u64 {
+            write_note(root.clone(), key.clone(), cur)?
+            changed += 1u64
+        }
+        n += 1u64
+    }
+    changed
+}
+
+// Removes a folder tree (notes and attachments inside it) and returns how many
+// Markdown notes were deleted. Refuses empty or protected folders.
+pub fn delete_folder(root: str, folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let f = normalize_key(folder)?
+    if f.is_empty() || folder_is_protected(f.clone()) { return 0u64 }
+    let prefix = std.text.join([f.clone(), "/"], "")
+    let keys = scan_markdown(root.clone())?
+    let n = 0u64
+    let i = 0u64
+    while i < keys.len() {
+        if keys[i].starts_with(prefix.clone()) { n += 1u64 }
+        i += 1u64
+    }
+    let p = child_path(root, f)
+    if !std.sys.Fs.exists(p.clone())? { return 0u64 }
+    std.sys.Fs.remove_tree(p)?
+    n
+}

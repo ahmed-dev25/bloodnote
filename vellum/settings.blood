@@ -16,7 +16,8 @@ pub struct Settings {
     pub last_note: str = ""
     pub last_caret: u64 = 0u64
     pub capture_target: str = "Inbox"
-    pub recent: Vec<str> = [],
+    pub recent: Vec<str> = []
+    pub saved_searches: Vec<str> = [],
 }
 
 pub fn clamp_sidebar_w(w: u64) -> u64 {
@@ -59,8 +60,22 @@ fn value_after(raw: str, key: str) -> Option<str> {
     while p < raw.len() && raw.byte(p) == 32u8 { p += 1u64 }
     if p >= raw.len() { return .None }
     if raw.byte(p) == 34u8 {
-        let q = try { raw.find_from("\"", p + 1u64)? } catch { e => raw.len() }
-        if q >= raw.len() { return .None }
+        // find the closing quote, skipping backslash-escaped characters
+        let q = p + 1u64
+        let closed = false
+        while q < raw.len() {
+            let b = raw.byte(q)
+            if b == 92u8 && q + 1u64 < raw.len() {
+                q += 2u64
+                continue
+            }
+            if b == 34u8 {
+                closed = true
+                break
+            }
+            q += 1u64
+        }
+        if !closed { return .None }
         return .Some(json_unescape(raw[p + 1u64..q].clone()))
     }
     let e = p
@@ -107,8 +122,22 @@ fn setting_list(raw: str, key: str) -> Vec<str> {
     let i = 0u64
     while i < inner.len() {
         if inner.byte(i) == 34u8 {
-            let q = try { inner.find_from("\"", i + 1u64)? } catch { e => inner.len() }
-            if q >= inner.len() { break }
+            // closing quote: skip backslash-escaped characters
+            let q = i + 1u64
+            let closed = false
+            while q < inner.len() {
+                let b = inner.byte(q)
+                if b == 92u8 && q + 1u64 < inner.len() {
+                    q += 2u64
+                    continue
+                }
+                if b == 34u8 {
+                    closed = true
+                    break
+                }
+                q += 1u64
+            }
+            if !closed { break }
             out.push(json_unescape(inner[i + 1u64..q].clone()))
             i = q + 1u64
         } else {
@@ -130,7 +159,8 @@ pub fn Settings.parse(raw: str) -> Settings {
         last_note: setting_str(raw, "last_note", "")
         last_caret: setting_u64(raw, "last_caret", 0u64)
         capture_target: setting_str(raw, "capture_target", "Inbox")
-        recent: setting_list(raw, "recent"),
+        recent: setting_list(raw, "recent")
+        saved_searches: setting_list(raw, "saved_searches"),
     }
 }
 
@@ -147,11 +177,12 @@ pub fn Settings.to_json(s: Settings) -> str {
     parts.push(std.text.join(["\"last_caret\": ", std.text.show(s.last_caret)], ""))
     parts.push(std.text.join(["\"capture_target\": \"", vellum.mcp.jesc(s.capture_target.clone()), "\""], ""))
     parts.push(std.text.join(["\"recent\": ", vellum.mcp.json_array(s.recent.view_of())], ""))
+    parts.push(std.text.join(["\"saved_searches\": ", vellum.mcp.json_array(s.saved_searches.view_of())], ""))
     std.text.join(["{", std.text.join(parts, ", "), "}"], "")
 }
 
 pub fn settings_of(s: AppState) -> Settings {
-    Settings { dark: s.dark, sidebar: s.sidebar, sidebar_w: clamp_sidebar_w(s.sidebar_w), preview: s.preview, split: s.split, collapsed: s.collapsed.clone(), daily_folder: s.daily_folder.clone(), last_note: s.last_note.clone(), last_caret: s.last_caret, capture_target: s.capture_target.clone(), recent: s.recent.clone() }
+    Settings { dark: s.dark, sidebar: s.sidebar, sidebar_w: clamp_sidebar_w(s.sidebar_w), preview: s.preview, split: s.split, collapsed: s.collapsed.clone(), daily_folder: s.daily_folder.clone(), last_note: s.last_note.clone(), last_caret: s.last_caret, capture_target: s.capture_target.clone(), recent: s.recent.clone(), saved_searches: s.saved_searches.clone() }
 }
 
 pub fn Settings.apply_to(st: Settings, mut s: AppState) {
@@ -166,6 +197,7 @@ pub fn Settings.apply_to(st: Settings, mut s: AppState) {
     s.last_caret = st.last_caret
     s.capture_target = if st.capture_target == "daily" { "daily" } else { "Inbox" }
     s.recent = st.recent.clone()
+    s.saved_searches = st.saved_searches.clone()
 }
 
 pub fn settings_file(dir: str) -> str {

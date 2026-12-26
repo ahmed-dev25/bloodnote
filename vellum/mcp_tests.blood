@@ -62,3 +62,40 @@ namespace vellum
         assert r4.contains("\"error\"")
     }
 }
+
+@tag("native") test "mcp rename_note delete_note and folder tools" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        write_note("v", "Projects/Plan", "plan body")?
+        write_note("v", "Index", "see [[Projects/Plan]]")?
+        let list = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/list\"}")?
+        assert list.contains("rename_note") && list.contains("delete_note") && list.contains("create_folder") && list.contains("rename_folder") && list.contains("delete_folder")
+        // create_folder + rename_folder rewrite links
+        let r1 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"create_folder\",\"arguments\":{\"folder\":\"Archive\"}}}")?
+        assert r1.contains("created folder Archive") && folder_exists("v", "Archive")?
+        let r2 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"rename_folder\",\"arguments\":{\"folder\":\"Projects\",\"new_folder\":\"Work\"}}}")?
+        assert r2.contains("renamed folder to Work (1 links updated)")
+        assert read_note("v", "Index")?.contains("[[Work/Plan]]")
+        // rename_note moves a note to another folder and updates links
+        let r3 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"rename_note\",\"arguments\":{\"key\":\"Work/Plan\",\"new_key\":\"Archive/Plan\"}}}")?
+        assert r3.contains("renamed to Archive/Plan (1 links updated)")
+        assert read_note("v", "Index")?.contains("[[Archive/Plan]]")
+        assert note_exists("v", "Archive/Plan")?
+        // errors: missing note, existing target
+        let e1 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"tools/call\",\"params\":{\"name\":\"rename_note\",\"arguments\":{\"key\":\"Ghost\",\"new_key\":\"X\"}}}")?
+        assert e1.contains("no such note")
+        let e2 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"tools/call\",\"params\":{\"name\":\"rename_note\",\"arguments\":{\"key\":\"Index\",\"new_key\":\"Archive/Plan\"}}}")?
+        assert e2.contains("already exists")
+        // delete_note and delete_folder
+        let r4 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_note\",\"arguments\":{\"key\":\"Index\"}}}")?
+        assert r4.contains("deleted Index")
+        let gone = try { note_exists("v", "Index")? } catch { e => true }
+        assert !gone
+        let r5 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_folder\",\"arguments\":{\"folder\":\"Archive\"}}}")?
+        assert r5.contains("deleted folder Archive (1 notes)")
+        assert !folder_exists("v", "Archive")?
+        let e3 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":28,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_folder\",\"arguments\":{\"folder\":\".obsidian\"}}}")?
+        assert e3.contains("no such folder")
+        let _ = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"tools/call\",\"params\":{\"name\":\"create_folder\",\"arguments\":{\"folder\":\".git\"}}}")?
+        assert !folder_exists("v", ".git")?
+    }
+}

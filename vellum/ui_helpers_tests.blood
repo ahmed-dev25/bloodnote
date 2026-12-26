@@ -155,3 +155,83 @@ test "heading_offset resolves heading links ignoring case, hashes and frontmatte
     assert heading_offset(src.clone(), "") == .None
     assert heading_offset("plain text", "Title") == .None
 }
+
+test "heading_offset resolves block id anchors" {
+    let src = "first ^block1\nnext line ^b2\ntail text\n"
+    // line starts: 0 and 14
+    assert heading_offset(src.clone(), "^block1") == .Some(0u64)
+    assert heading_offset(src.clone(), "block1") == .None
+    assert heading_offset(src.clone(), "^b2") == .Some(14u64)
+    assert heading_offset(src.clone(), "^missing") == .None
+    // a block id must be a whole token
+    assert heading_offset("see ^block1x here", "^block1") == .None
+    assert heading_offset("^first rest", "^first") == .Some(0u64)
+    // note headings still work alongside block ids
+    assert heading_offset("# Head\npara ^id\n", "Head") == .Some(0u64)
+    assert heading_offset("# Head\npara ^id\n", "^id") == .Some(7u64)
+}
+
+test "markdown_link_targets extracts local links with heading anchors" {
+    let src = "See [Plan](Projects/Plan.md) and [Sec](Projects/Plan.md#SecA) and ![img](pic.png) and [web](https://x.y) and [loc](#Top) and [Title](Note \"title\") and [sp](./Reading.md#^b1) and [plain](mailto:a@b.c)"
+    let links = markdown_link_targets(src)
+    assert links.len() == 4u64
+    assert links[0u64].0 == "Projects/Plan" && links[0u64].1 == ""
+    assert links[1u64].0 == "Projects/Plan" && links[1u64].1 == "SecA"
+    assert links[2u64].0 == "Note" && links[2u64].1 == ""
+    assert links[3u64].0 == "Reading" && links[3u64].1 == "^b1"
+    // multiline link syntax stops at the newline; empty targets skipped
+    assert markdown_link_targets("[a](\n[x](y.md)").len() == 1u64
+    assert markdown_link_targets("plain text").len() == 0u64
+}
+
+test "saved search entries encode, upsert by name and remove" {
+    let empty: Vec<str> = []
+    let l1 = upsert_saved_search(empty.view_of(), "Work", "tag:#work project")
+    assert l1.len() == 1u64 && saved_search_name(l1[0u64].clone()) == "Work" && saved_search_query(l1[0u64].clone()) == "tag:#work project"
+    // same name replaces the query in place
+    let l2 = upsert_saved_search(l1.view_of(), "Work", "changed")
+    assert l2.len() == 1u64 && saved_search_query(l2[0u64].clone()) == "changed"
+    // empty name or query is a no-op
+    assert upsert_saved_search(l2.view_of(), "  ", "x").len() == 1u64
+    assert upsert_saved_search(l2.view_of(), "Empty", "   ").len() == 1u64
+    let l3 = upsert_saved_search(l2.view_of(), "Home", "#home")
+    assert l3.len() == 2u64 && saved_search_name(l3[1u64].clone()) == "Home"
+    let l4 = remove_saved_search(l3.view_of(), "Work")
+    assert l4.len() == 1u64 && saved_search_name(l4[0u64].clone()) == "Home"
+    // capped at 12 entries
+    let cap: Vec<str> = []
+    let ci = 0u64
+    while ci < 14u64 {
+        cap = upsert_saved_search(cap.view_of(), std.text.join(["S", std.text.show(ci)], ""), "q")
+        ci += 1u64
+    }
+    assert cap.len() == 12u64
+    // entries without a tab are tolerated
+    assert saved_search_name("noname") == "noname" && saved_search_query("noname") == ""
+}
+
+test "task filters (#tag, @note, text) and grouping by file" {
+    let tasks: Vec<TaskItem> = [
+        uh_task("Work", 3u64, "write #report due", .Some("2026-12-20")),
+        uh_task("Inbox", 0u64, "buy milk #home", .None),
+        uh_task("Work", 1u64, "call bob", .None),
+        uh_task("Home", 2u64, "fix #home door", .None),
+    ]
+    assert task_filter_items(tasks.view_of(), "").len() == 4u64
+    let tag = task_filter_items(tasks.view_of(), "#home")
+    assert tag.len() == 2u64
+    let note = task_filter_items(tasks.view_of(), "@work")
+    assert note.len() == 2u64
+    let text = task_filter_items(tasks.view_of(), "BOB")
+    assert text.len() == 1u64 && text[0u64].text == "call bob"
+    let grp = group_tasks_by_file(tasks.view_of())
+    assert grp.len() == 4u64
+    assert grp[0u64].key == "Home" && grp[1u64].key == "Inbox"
+    assert grp[2u64].key == "Work" && grp[2u64].line == 1u64 && grp[3u64].line == 3u64
+    // shown_tasks: tab + filter + group
+    let shown = shown_tasks(tasks.view_of(), 0u8, "2026-12-26", "#home", true)
+    assert shown.len() == 2u64 && shown[0u64].key == "Home" && shown[1u64].key == "Inbox"
+    // default ordering is by due date
+    let by_due = shown_tasks(tasks.view_of(), 0u8, "2026-12-26", "", false)
+    assert by_due[0u64].key == "Work" && by_due[0u64].line == 3u64
+}

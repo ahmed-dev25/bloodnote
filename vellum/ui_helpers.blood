@@ -295,9 +295,32 @@ pub fn first_search_term(raw: str) -> str {
     tok
 }
 
+// Byte offset of the start of the line carrying the Obsidian block id `^id`
+// (token must be bounded by whitespace / line edges).
+fn block_offset(src: str, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    let needle = std.text.join(["^", id.clone()], "")
+    let pos = 0u64
+    while pos < src.len() {
+        let e = try { src.find_from("\n", pos)? } catch { e2 => src.len() }
+        let line = src[pos..e]
+        let at = try { line.find(needle.clone())? } catch { e3 => line.len() }
+        if at < line.len() {
+            let after = at + needle.len()
+            let ok_after = after >= line.len() || line.byte(after) == 32u8 || line.byte(after) == 9u8 || line.byte(after) == 13u8
+            let ok_before = at == 0u64 || line.byte(at - 1u64) == 32u8 || line.byte(at - 1u64) == 9u8
+            if ok_after && ok_before { return .Some(pos) }
+        }
+        if e >= src.len() { break }
+        pos = e + 1u64
+    }
+    .None
+}
+
 // Byte offset of the heading matching `heading` (case-insensitive, without the
 // leading "#" or any nested "#sub" part), or .None when the note has no such
-// heading. Used by `[[Note#Heading]]` links.
+// heading. `^block-id` anchors resolve to the line carrying the block id.
+// Used by `[[Note#Heading]]` and `[text](Note.md#Heading)` links.
 pub fn heading_offset(src: str, heading: str) -> Option<u64> {
     let raw = heading.trim().clone()
     if raw.is_empty() { return .None }
@@ -306,6 +329,7 @@ pub fn heading_offset(src: str, heading: str) -> Option<u64> {
     let hash = try { h.find("#")? } catch { e => h.len() }
     let clean = h[0u64..hash].trim().clone()
     if clean.is_empty() { return .None }
+    if clean.starts_with("^") { return block_offset(src, clean[1u64..clean.len()].clone()) }
     let want = ascii_lower(clean.clone()) ?? ""
     if want.is_empty() { return .None }
     let ol = outline(src)
@@ -316,4 +340,156 @@ pub fn heading_offset(src: str, heading: str) -> Option<u64> {
         i += 1u64
     }
     .None
+}
+
+// Local targets of standard Markdown links `[label](target.md)` or
+// `[label](target.md#Heading)`: returns (target without ".md"/anchor, heading).
+// Images `![...]`, external URLs and `#local` anchors are skipped.
+pub fn markdown_link_targets(src: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let i = 0u64
+    while i < src.len() {
+        if src.byte(i) == 91u8 && (i == 0u64 || src.byte(i - 1u64) != 33u8) {
+            let j = i + 1u64
+            while j < src.len() && src.byte(j) != 93u8 && src.byte(j) != 10u8 { j += 1u64 }
+            if j < src.len() && src.byte(j) == 93u8 && j + 1u64 < src.len() && src.byte(j + 1u64) == 40u8 {
+                let k = j + 2u64
+                let e = k
+                while e < src.len() && src.byte(e) != 41u8 && src.byte(e) != 10u8 { e += 1u64 }
+                if e < src.len() && src.byte(e) == 41u8 {
+                    let inner = src[k..e].trim().clone()
+                    let sp = try { inner.find(" ")? } catch { e2 => inner.len() }
+                    let target = inner[0u64..sp].clone()
+                    if !target.is_empty() && !target.contains("://") && !target.starts_with("mailto:") && !target.starts_with("#") {
+                        let hash = try { target.find("#")? } catch { e2 => target.len() }
+                        let mut_path = target[0u64..hash].clone()
+                        let heading = if hash < target.len() { target[hash + 1u64..target.len()].clone() } else { "" }
+                        while mut_path.starts_with("./") { mut_path = mut_path[2u64..mut_path.len()].clone() }
+                        let low = ascii_lower(mut_path.clone()) ?? ""
+                        if low.ends_with(".md") && mut_path.len() > 3u64 {
+                            mut_path = mut_path[0u64..mut_path.len() - 3u64].clone()
+                        }
+                        if !mut_path.is_empty() { out.push((mut_path, heading)) }
+                    }
+                    i = e + 1u64
+                    continue
+                }
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+// ---- saved searches (v1.1 named views) ----
+
+// Saved searches are stored as one string per entry: "name\tquery".
+pub fn saved_search_format(name: str, query: str) -> str {
+    std.text.join([name.trim().clone(), "\t", query.trim().clone()], "")
+}
+
+pub fn saved_search_name(entry: str) -> str {
+    let tab = try { entry.find("\t")? } catch { e => entry.len() }
+    entry[0u64..tab].trim().clone()
+}
+
+pub fn saved_search_query(entry: str) -> str {
+    let tab = try { entry.find("\t")? } catch { e => entry.len() }
+    if tab >= entry.len() { "" } else { entry[tab + 1u64..entry.len()].trim().clone() }
+}
+
+// Adds or replaces a saved search by name (max 12 entries). Empty name or
+// query leaves the list unchanged.
+pub fn upsert_saved_search(list: [str], name: str, query: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let clean_name = name.trim().clone()
+    let clean_query = query.trim().clone()
+    if clean_name.is_empty() || clean_query.is_empty() {
+        let c = 0u64
+        while c < list.len() {
+            out.push(list[c].clone())
+            c += 1u64
+        }
+        return out
+    }
+    let replaced = false
+    let i = 0u64
+    while i < list.len() {
+        if saved_search_name(list[i].clone()) == clean_name {
+            if !replaced {
+                out.push(saved_search_format(clean_name.clone(), clean_query.clone()))
+                replaced = true
+            }
+        } else {
+            out.push(list[i].clone())
+        }
+        i += 1u64
+    }
+    if !replaced && out.len() < 12u64 {
+        out.push(saved_search_format(clean_name.clone(), clean_query.clone()))
+    }
+    out
+}
+
+pub fn remove_saved_search(list: [str], name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < list.len() {
+        if saved_search_name(list[i].clone()) != name { out.push(list[i].clone()) }
+        i += 1u64
+    }
+    out
+}
+
+// ---- task filters / grouping (v1.1 task view polish) ----
+
+// Filters tasks by a query: "#tag" matches tags in the task text, "@note"
+// matches the note key, anything else matches either text or key
+// (ASCII case-insensitive substring).
+pub fn task_filter_items(tasks: [TaskItem], raw: str) -> Vec<TaskItem> {
+    let q = raw.trim().clone()
+    let out: Vec<TaskItem> = []
+    let i = 0u64
+    while i < tasks.len() {
+        let t = tasks[i]
+        let keep = if q.is_empty() {
+            true
+        } else if q.starts_with("#") {
+            find_ci(t.text.clone(), q.clone(), 0u64, false) is .Some(_)
+        } else if q.starts_with("@") {
+            find_ci(t.key.clone(), q[1u64..q.len()].clone(), 0u64, false) is .Some(_)
+        } else {
+            find_ci(t.text.clone(), q.clone(), 0u64, false) is .Some(_) || find_ci(t.key.clone(), q.clone(), 0u64, false) is .Some(_)
+        }
+        if keep {
+            out.push(TaskItem { key: t.key.clone(), line: t.line, check_at: t.check_at, text: t.text.clone(), due: t.due.clone() })
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Open tasks grouped by note key (alphabetical, then source line).
+pub fn group_tasks_by_file(tasks: [TaskItem]) -> Vec<TaskItem> {
+    let out: Vec<TaskItem> = []
+    let i = 0u64
+    while i < tasks.len() {
+        let t = tasks[i]
+        out.push(TaskItem { key: t.key.clone(), line: t.line, check_at: t.check_at, text: t.text.clone(), due: t.due.clone() })
+        i += 1u64
+    }
+    out.sort_by(|a: TaskItem, b: TaskItem| -> std.Ordering {
+        if a.key < b.key { return .Less }
+        if a.key > b.key { return .Greater }
+        if a.line < b.line { .Less } else if a.line > b.line { .Greater } else { .Equal }
+    })
+    out
+}
+
+// The rows the Tasks overlay shows: tab filter, then text/tag/note filter,
+// then either due-date order or grouping by note key.
+pub fn shown_tasks(cache: [TaskItem], tab: u8, today: str, filter: str, group: bool) -> Vec<TaskItem> {
+    let tabbed = task_tab_items(cache, tab, today)
+    let filtered = task_filter_items(tabbed.view_of(), filter)
+    if group { group_tasks_by_file(filtered.view_of()) } else { sort_tasks_due(filtered.view_of()) }
 }

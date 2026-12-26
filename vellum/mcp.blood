@@ -38,7 +38,7 @@ fn json_array(items: [str]) -> str {
     std.text.join(["[", std.text.join(parts, ","), "]"], "")
 }
 
-pub const TOOLS_JSON: str = "[{\"name\":\"vault_list\",\"description\":\"List note keys in the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"search\",\"description\":\"Full-text search over vault notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},{\"name\":\"get\",\"description\":\"Read a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"append\",\"description\":\"Append text to a note, creating it if needed\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"key\",\"text\"]}},{\"name\":\"add_task\",\"description\":\"Append an open task to Inbox, with optional due date YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"due\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"backlinks\",\"description\":\"List notes that link to a key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"list_tasks\",\"description\":\"List open tasks across the vault, optionally due on or before today YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"today\":{\"type\":\"string\"}}}},{\"name\":\"daily_note\",\"description\":\"Create (if needed) and return the key of Daily/<date>.md\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"date\":{\"type\":\"string\"}},\"required\":[\"date\"]}}]"
+pub const TOOLS_JSON: str = "[{\"name\":\"vault_list\",\"description\":\"List note keys in the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"search\",\"description\":\"Full-text search over vault notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},{\"name\":\"get\",\"description\":\"Read a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"append\",\"description\":\"Append text to a note, creating it if needed\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"key\",\"text\"]}},{\"name\":\"add_task\",\"description\":\"Append an open task to Inbox, with optional due date YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"due\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"backlinks\",\"description\":\"List notes that link to a key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"list_tasks\",\"description\":\"List open tasks across the vault, optionally due on or before today YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"today\":{\"type\":\"string\"}}}},{\"name\":\"daily_note\",\"description\":\"Create (if needed) and return the key of Daily/<date>.md\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"date\":{\"type\":\"string\"}},\"required\":[\"date\"]}},{\"name\":\"rename_note\",\"description\":\"Rename or move a note (new_key may include a folder path) and rewrite every wikilink that pointed to it\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"new_key\":{\"type\":\"string\"}},\"required\":[\"key\",\"new_key\"]}},{\"name\":\"delete_note\",\"description\":\"Delete a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"create_folder\",\"description\":\"Create a folder (parents included) inside the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"folder\":{\"type\":\"string\"}},\"required\":[\"folder\"]}},{\"name\":\"rename_folder\",\"description\":\"Rename or move a folder and rewrite wikilinks pointing at notes inside it\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"folder\":{\"type\":\"string\"},\"new_folder\":{\"type\":\"string\"}},\"required\":[\"folder\",\"new_folder\"]}},{\"name\":\"delete_folder\",\"description\":\"Delete a folder and every file inside it\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"folder\":{\"type\":\"string\"}},\"required\":[\"folder\"]}}]"
 
 pub fn append_to_note(root: str, key: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let existing = if vellum.note_exists(root.clone(), key.clone())? { vellum.read_note(root.clone(), key.clone())? } else { "" }
@@ -154,6 +154,44 @@ pub fn handle_request(vault_root: str, line: str) -> str needs { std.sys.Fs, sql
                 vellum.write_note(vault_root.clone(), key.clone(), std.text.join(["# ", date, "\n"], ""))?
             }
             return ok_text(id, key)
+        }
+        if name == "rename_note" {
+            let key = vellum.normalize_key(opt_str(args, "key"))?
+            let new_key = vellum.normalize_key(opt_str(args, "new_key"))?
+            if key.is_empty() || new_key.is_empty() { return err_resp(id, -32602i64, "rename_note: key and new_key required") }
+            if !vellum.note_exists(vault_root.clone(), key.clone())? { return err_resp(id, -32602i64, "rename_note: no such note") }
+            if vellum.note_exists(vault_root.clone(), new_key.clone())? { return err_resp(id, -32602i64, "rename_note: target already exists") }
+            let n = vellum.rename_note(vault_root.clone(), key.clone(), new_key.clone())?
+            return ok_text(id, std.text.join(["renamed to ", new_key.clone(), " (", std.text.show(n), " links updated)"], ""))
+        }
+        if name == "delete_note" {
+            let key = vellum.normalize_key(opt_str(args, "key"))?
+            if key.is_empty() { return err_resp(id, -32602i64, "delete_note: key required") }
+            if !vellum.note_exists(vault_root.clone(), key.clone())? { return err_resp(id, -32602i64, "delete_note: no such note") }
+            vellum.delete_note(vault_root.clone(), key.clone())?
+            return ok_text(id, std.text.join(["deleted ", key], ""))
+        }
+        if name == "create_folder" {
+            let f = vellum.create_folder(vault_root.clone(), opt_str(args, "folder"))?
+            if f.is_empty() { return err_resp(id, -32602i64, "create_folder: invalid folder") }
+            return ok_text(id, std.text.join(["created folder ", f], ""))
+        }
+        if name == "rename_folder" {
+            let folder = vellum.normalize_key(opt_str(args, "folder"))?
+            let new_folder = vellum.normalize_key(opt_str(args, "new_folder"))?
+            if folder.is_empty() || new_folder.is_empty() { return err_resp(id, -32602i64, "rename_folder: folder and new_folder required") }
+            if !vellum.folder_exists(vault_root.clone(), folder.clone())? { return err_resp(id, -32602i64, "rename_folder: no such folder") }
+            if vellum.folder_exists(vault_root.clone(), new_folder.clone())? { return err_resp(id, -32602i64, "rename_folder: target already exists") }
+            if new_folder.starts_with(std.text.join([folder.clone(), "/"], "")) { return err_resp(id, -32602i64, "rename_folder: cannot move a folder inside itself") }
+            let n = vellum.rename_folder(vault_root.clone(), folder.clone(), new_folder.clone())?
+            return ok_text(id, std.text.join(["renamed folder to ", new_folder.clone(), " (", std.text.show(n), " links updated)"], ""))
+        }
+        if name == "delete_folder" {
+            let folder = vellum.normalize_key(opt_str(args, "folder"))?
+            if folder.is_empty() { return err_resp(id, -32602i64, "delete_folder: folder required") }
+            if !vellum.folder_exists(vault_root.clone(), folder.clone())? { return err_resp(id, -32602i64, "delete_folder: no such folder") }
+            let n = vellum.delete_folder(vault_root.clone(), folder.clone())?
+            return ok_text(id, std.text.join(["deleted folder ", folder, " (", std.text.show(n), " notes)"], ""))
         }
         return err_resp(id, -32601i64, std.text.join(["unknown tool: ", name], ""))
     }

@@ -133,6 +133,79 @@ pub fn outgoing_links(idx: LinkIndex, source_key: str) -> Vec<OutLink> {
     out
 }
 
+// Standard Markdown links `[label](Note.md#Heading)` resolved to vault note
+// keys, in encounter order, with the heading anchor ("" when none).
+pub fn standard_note_links(src: str, keys: [str]) -> Vec<OutLink> {
+    let out: Vec<OutLink> = []
+    let raws = markdown_link_targets(src)
+    let i = 0u64
+    while i < raws.len() {
+        let path = raws[i].0.clone()
+        let heading = raws[i].1.clone()
+        let resolved: Option<str> = try {
+            let norm = normalize_key(path)?
+            resolve_short_path(norm, keys)?
+        } catch { e => .None }
+        match resolved {
+            .Some(k) => {
+                let seen = false
+                let j = 0u64
+                while j < out.len() {
+                    if out[j].key == k {
+                        seen = true
+                        if out[j].heading.is_empty() && !heading.is_empty() { out[j].heading = heading.clone() }
+                    }
+                    j += 1u64
+                }
+                if !seen { out.push(OutLink { key: k, heading: heading }) }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Combines wiki-link targets with standard Markdown link targets, skipping the
+// current note and duplicates (a missing heading on the first entry is filled
+// from a later one).
+pub fn merge_out_links(wiki: [OutLink], md: [OutLink], self_key: str) -> Vec<OutLink> {
+    let out: Vec<OutLink> = []
+    let i = 0u64
+    while i < wiki.len() {
+        if wiki[i].key != self_key {
+            let seen = false
+            let j = 0u64
+            while j < out.len() {
+                if out[j].key == wiki[i].key {
+                    seen = true
+                    if out[j].heading.is_empty() && !wiki[i].heading.is_empty() { out[j].heading = wiki[i].heading.clone() }
+                }
+                j += 1u64
+            }
+            if !seen { out.push(OutLink { key: wiki[i].key.clone(), heading: wiki[i].heading.clone() }) }
+        }
+        i += 1u64
+    }
+    let m = 0u64
+    while m < md.len() {
+        if md[m].key != self_key {
+            let seen = false
+            let j = 0u64
+            while j < out.len() {
+                if out[j].key == md[m].key {
+                    seen = true
+                    if out[j].heading.is_empty() && !md[m].heading.is_empty() { out[j].heading = md[m].heading.clone() }
+                }
+                j += 1u64
+            }
+            if !seen { out.push(OutLink { key: md[m].key.clone(), heading: md[m].heading.clone() }) }
+        }
+        m += 1u64
+    }
+    out
+}
+
 // Distinct resolved notes linked from `source_key`, in encounter order.
 pub fn outgoing_keys(idx: LinkIndex, source_key: str) -> Vec<str> {
     let out: Vec<str> = []

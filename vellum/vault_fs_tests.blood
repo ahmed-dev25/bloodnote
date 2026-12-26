@@ -96,3 +96,42 @@ test "daily_key builds folder paths safely" {
         assert !create_vault("")
     }
 }
+
+@tag("native") test "folder create, rename with link rewrite, and delete" {
+    provide { std.sys.MemFs } {
+        write_note("v", "Projects/Plan", "# Plan\n")?
+        write_note("v", "Projects/Deep/Notes", "deep notes\n")?
+        write_note("v", "Index", "See [[Projects/Plan]] and [[Projects/Deep/Notes|deep]].\n")?
+        // create_folder makes nested folders and returns the normalized key
+        assert create_folder("v", "Archive/2026")? == "Archive/2026"
+        assert folder_exists("v", "Archive/2026")?
+        assert !folder_exists("v", "Archive/Missing")?
+        // protected folders are refused
+        assert create_folder("v", ".obsidian/plugins")? == ""
+        assert delete_folder("v", ".git")? == 0u64
+        assert rename_folder("v", "Projects", ".obsidian")? == 0u64
+        // keys_in_folder lists nested notes only
+        let inside = keys_in_folder("v", "Projects")?
+        assert inside.len() == 2u64 && inside.contains("Projects/Plan") && inside.contains("Projects/Deep/Notes")
+        // rename_folder moves the tree and rewrites every incoming link
+        let changed = rename_folder("v", "Projects", "Work")?
+        assert changed == 1u64
+        assert !note_exists("v", "Projects/Plan")?
+        assert read_note("v", "Work/Plan")? == "# Plan\n"
+        assert read_note("v", "Work/Deep/Notes")? == "deep notes\n"
+        let idx = read_note("v", "Index")?
+        assert idx.contains("[[Work/Plan]]") && idx.contains("[[Work/Deep/Notes|deep]]")
+        // a folder cannot be moved inside itself; a missing folder is a no-op
+        assert rename_folder("v", "Work", "Work/Inner")? == 0u64
+        assert rename_folder("v", "Missing", "Other")? == 0u64
+        assert note_exists("v", "Work/Plan")?
+        // delete_folder removes the tree and reports the note count
+        let deleted = delete_folder("v", "Work")?
+        assert deleted == 2u64
+        assert !folder_exists("v", "Work")?
+        assert !note_exists("v", "Work/Plan")?
+        assert note_exists("v", "Index")?
+        // deleting a missing folder is a no-op
+        assert delete_folder("v", "Work")? == 0u64
+    }
+}

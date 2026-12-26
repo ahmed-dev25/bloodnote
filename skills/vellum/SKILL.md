@@ -15,12 +15,16 @@ sealed stdio MCP server — both have **no network capability** (no `.Net`, veri
 ## CLI (`vellum.com`)
 
 ```text
+vellum.com vaults   [data-dir]                                list recent vaults (state.json + recent.txt)
 vellum.com files    <vault>                                   list note keys (vault-relative, no .md)
 vellum.com read     <vault> <key>                             print a note
 vellum.com append   <vault> <key> <text...>                   append a line (creates the note)
 vellum.com edit     <vault> <key> <line> <expect|-> <text...> replace 1-based line if it contains <expect>
 vellum.com rename   <vault> <old key> <new key>               rename/move + rewrite [[links]] in all notes
 vellum.com delete   <vault> <key>                             delete a note
+vellum.com mkdir    <vault> <folder>                          create a folder (parents included)
+vellum.com rmdir    <vault> <folder>                          delete a folder tree (notes and attachments)
+vellum.com rename-folder <vault> <old folder> <new folder>    rename/move a folder + rewrite [[links]] inside
 vellum.com search   <vault> <query...>                        FTS5 search; supports tag:#foo and "quoted phrases"
 vellum.com backlinks <vault> <key>                            notes linking to <key>
 vellum.com tasks    <vault> [today YYYY-MM-DD]                open tasks, optionally due on/before today
@@ -41,7 +45,10 @@ Notes:
 ## MCP server
 
 Run `vellum.com mcp <vault>` and speak JSON-RPC 2.0 over stdin/stdout (`initialize`, `tools/list`,
-`tools/call`). Tools: `vault_list`, `search`, `get`, `append`, `add_task`, `backlinks`.
+`tools/call`). Tools: `vault_list`, `search`, `get`, `append`, `add_task`, `backlinks`, `list_tasks`,
+`daily_note`, `rename_note`, `delete_note`, `create_folder`, `rename_folder`, `delete_folder`.
+`rename_note` accepts a folder path in `new_key` (move) and rewrites wikilinks; folder names inside
+`.obsidian`, `.git`, dotfiles and `node_modules` are refused by the folder tools.
 The vault path is fixed by the process argument; the server cannot reach the network.
 
 ## Safety rules
