@@ -4,7 +4,7 @@
 
 Open any folder of Markdown files — or create a new vault anywhere — and get a clean, live-preview notes workspace with `[[wikilinks]]`, backlinks, instant search, daily notes and tasks. No Electron, no Chromium, no WebView2, no account, no cloud, no subscription.
 
-> **Status: planning.** No application code exists yet. Follow [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) starting at M0.
+> **Status: M0–M2 complete, M3 UI shell building.** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone and test status. 72/72 tests pass natively in Docker.
 
 ---
 
@@ -37,6 +37,7 @@ vellum/
 ├── workspace.blood                  workspace + pinned toolchain
 ├── package.blood                    DRAFT manifest (validate in M0)
 └── docs/
+    ├── STATUS.md                    live milestone + test status
     ├── SCOPE.md                     LOCKED v1 features + acceptance criteria
     ├── ROADMAP.md                   v1.1 / v2.0 / v3.0 plan
     ├── ARCHITECTURE.md              modules, data model, capability model

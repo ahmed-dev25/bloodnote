@@ -1,0 +1,135 @@
+namespace vellum
+
+// M3 UI shell. State is Copy-only so ui.app.run can own it directly; real vault
+// data is wired through SharedDocument / runtime state in M4. All behaviour that
+// does not need a GPU is pure and unit-tested in app_tests.blood.
+
+pub const SAMPLE_TITLES: [str; 5] = [
+    "Daily/2026-12-26",
+    "Inbox",
+    "Projects/Ideas",
+    "Projects/Kickoff",
+    "Reading list",
+]
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Select(u64),
+    ToggleSidebar,
+    ToggleSplit,
+    TogglePalette,
+    ClosePalette,
+    ToggleTheme,
+    OpenDaily,
+}
+
+@derive(Copy, Eq)
+pub struct AppState {
+    pub selected: u64 = 0,
+    pub sidebar: bool = true,
+    pub split: bool = false,
+    pub palette_open: bool = false,
+    pub dark: bool = true,
+    pub daily_open: bool = false,
+}
+
+pub fn note_count() -> u64 {
+    5u64
+}
+
+pub fn AppState.selected_title(s: AppState) -> str {
+    SAMPLE_TITLES[s.selected % note_count()]
+}
+
+pub fn apply(mut s: AppState, move msg: Msg) {
+    match move msg {
+        .Select(i) => {
+            s.selected = i % note_count()
+            s.daily_open = s.selected == 0u64
+        }
+        .ToggleSidebar => s.sidebar = !s.sidebar
+        .ToggleSplit => s.split = !s.split
+        .TogglePalette => s.palette_open = !s.palette_open
+        .ClosePalette => s.palette_open = false
+        .ToggleTheme => s.dark = !s.dark
+        .OpenDaily => {
+            s.selected = 0u64
+            s.daily_open = true
+            s.palette_open = false
+        }
+    }
+}
+
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 8.0) })
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) })
+    let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let heading = v.style(ui.Style { color: .Some(t.text) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+
+    v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
+        // Title / command bar
+        v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
+            v.text("brand", "Vellum", heading)
+            v.text("vault", "Vellum  ·  local vault", muted)
+            v.button("palette", "Command palette (Ctrl+P)", .TogglePalette)
+            v.button("theme", if s.dark { "Light theme" } else { "Dark theme" }, .ToggleTheme)
+        }
+
+        // Keyboard shortcuts
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, .TogglePalette)
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { ctrl: true }, .ToggleSidebar)
+        v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { ctrl: true }, .ToggleSplit)
+        v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .OpenDaily)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .ClosePalette)
+
+        v.row("body", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+            // Sidebar tree
+            if s.sidebar {
+                v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 240.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+                    v.text("side_label", "VAULT", muted)
+                    let i = 0u64
+                    while i < note_count() {
+                        v.button("note_${i}", SAMPLE_TITLES[i], .Select(i))
+                        i += 1u64
+                    }
+                }
+            }
+
+            // Editor placeholder with live-preview sample
+            v.col("pane", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: pane }) { mut v =>
+                v.text("note_title", s.selected_title(), heading)
+                v.text("note_path", s.selected_title(), muted)
+                v.text("p1", "A clean paragraph with a [[wikilink]] and a - [ ] task.", ui.StyleId.none())
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button("split", "Toggle backlinks (Ctrl+\\)", .ToggleSplit)
+                    v.button("daily", "Today's daily note (Ctrl+D)", .OpenDaily)
+                }
+                if s.palette_open {
+                    v.text("palette_hint", "Command palette: type a note name, Enter to open, Esc to close", muted)
+                    v.button("palette_close", "Close palette", .ClosePalette)
+                }
+            }
+
+            // Backlinks pane
+            if s.split {
+                v.col("backlinks", ui.Box { w: ui.Sizing.Fixed { pt: 230.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+                    v.text("back_label", "BACKLINKS", muted)
+                    v.text("back_empty", "No incoming links yet", ui.StyleId.none())
+                }
+            }
+        }
+
+        // Status bar
+        v.row("status", ui.Box { gap: 10.0, style: bar }) { mut v =>
+            v.text("status_count", "5 notes (sample shell)", muted)
+            v.text("status_saved", "Vellum 0.1.0  ·  phase M3  ·  Ctrl+P palette  ·  Ctrl+B sidebar", muted)
+        }
+    }
+}
+
+pub fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    apply(mut s, move msg)
+}

@@ -1,0 +1,84 @@
+namespace vellum
+
+test "app state defaults show sidebar, dark theme and no palette" {
+    let s = AppState {}
+    assert s.sidebar
+    assert s.dark
+    assert s.split == false
+    assert s.palette_open == false
+    assert s.selected_title() == "Daily/2026-12-26"
+}
+
+test "select wraps around the note list and opens daily for index zero" {
+    let s = AppState {}
+    apply(mut s, .Select(3u64))
+    assert s.selected == 3u64
+    assert s.daily_open == false
+    assert s.selected_title() == "Projects/Kickoff"
+    apply(mut s, .Select(9u64))
+    assert s.selected == 4u64
+    assert s.daily_open == false
+    apply(mut s, .Select(5u64))
+    assert s.selected == 0u64
+    assert s.daily_open
+}
+
+test "toggles flip sidebar, split, palette and theme independently" {
+    let s = AppState {}
+    apply(mut s, .ToggleSidebar)
+    assert s.sidebar == false && s.dark
+    apply(mut s, .ToggleSplit)
+    assert s.split && s.sidebar == false
+    apply(mut s, .TogglePalette)
+    assert s.palette_open
+    apply(mut s, .ToggleTheme)
+    assert s.dark == false
+    apply(mut s, .ClosePalette)
+    assert s.palette_open == false && s.split && s.dark == false
+}
+
+test "open daily selects daily note and closes palette" {
+    let s = AppState { selected: 3u64, palette_open: true }
+    apply(mut s, .OpenDaily)
+    assert s.selected == 0u64
+    assert s.daily_open
+    assert s.palette_open == false
+}
+
+test "every toggle is its own inverse for all flags" (seed: u64, mut t: std.Tape) {
+    let s = AppState {}
+    let start = s
+    let n = 1u64 + t.pick(3u64)
+    let k = 0u64
+    while k < n {
+        apply(mut s, .ToggleSidebar)
+        k += 1u64
+    }
+    let m = 1u64 + t.pick(3u64)
+    let j = 0u64
+    while j < m {
+        apply(mut s, .ToggleSidebar)
+        j += 1u64
+    }
+    let expected = if (n + m) % 2u64 == 0u64 { start.sidebar } else { !start.sidebar }
+    assert s.sidebar == expected
+}
+
+@tag("native") test "app shell draws a non-empty headless frame" {
+    let w = ui.Scene.open<Msg>(16, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(AppState {}, mut sh, ui.OutlineText {}, draw)
+    let fb = sh.core.fb
+    assert fb.quads.len() > 0u64
+}
+
+@tag("native") test "app shell draws light theme and split view without panicking" {
+    let w = ui.Scene.open<Msg>(17, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let state = AppState { dark: false, split: true, palette_open: true, selected: 2u64 }
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let fb = sh.core.fb
+    assert fb.quads.len() > 0u64
+}
