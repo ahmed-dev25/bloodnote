@@ -103,8 +103,13 @@ pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { s
     }
     if cmd == "backlinks" {
         if args.len() < 3u64 { return cli_err("usage: backlinks <vault> <key>") }
+        let all_keys = vellum.scan_markdown(args[1].clone())?
         let idx = vellum.index_vault(args[1].clone())?
-        let key = vellum.normalize_key(args[2])?
+        let normalized = vellum.normalize_key(args[2])?
+        let key = match vellum.resolve_short_path(normalized.clone(), all_keys.view_of())? {
+            .Some(k) => k,
+            .None => normalized,
+        }
         let edges = vellum.LinkIndex.backlinks(idx, key)
         let out: Vec<str> = []
         let i = 0u64

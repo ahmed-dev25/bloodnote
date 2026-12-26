@@ -105,7 +105,12 @@ pub fn handle_request(vault_root: str, line: str) -> str needs { std.sys.Fs, sql
             return ok_text(id, "task added to Inbox")
         }
         if name == "backlinks" {
-            let key = vellum.normalize_key(opt_str(args, "key"))?
+            let normalized = vellum.normalize_key(opt_str(args, "key"))?
+            let all_keys = vellum.scan_markdown(vault_root.clone())?
+            let key = match vellum.resolve_short_path(normalized.clone(), all_keys.view_of())? {
+                .Some(k) => k,
+                .None => normalized,
+            }
             let idx = vellum.index_vault(vault_root.clone())?
             let edges = vellum.LinkIndex.backlinks(idx, key)
             let out: Vec<str> = []
