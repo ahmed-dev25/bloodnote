@@ -38,7 +38,7 @@ fn json_array(items: [str]) -> str {
     std.text.join(["[", std.text.join(parts, ","), "]"], "")
 }
 
-pub const TOOLS_JSON: str = "[{\"name\":\"vault_list\",\"description\":\"List note keys in the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"search\",\"description\":\"Full-text search over vault notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},{\"name\":\"get\",\"description\":\"Read a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"append\",\"description\":\"Append text to a note, creating it if needed\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"key\",\"text\"]}},{\"name\":\"add_task\",\"description\":\"Append an open task to Inbox, with optional due date YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"due\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"backlinks\",\"description\":\"List notes that link to a key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}}]"
+pub const TOOLS_JSON: str = "[{\"name\":\"vault_list\",\"description\":\"List note keys in the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"search\",\"description\":\"Full-text search over vault notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},{\"name\":\"get\",\"description\":\"Read a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"append\",\"description\":\"Append text to a note, creating it if needed\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"key\",\"text\"]}},{\"name\":\"add_task\",\"description\":\"Append an open task to Inbox, with optional due date YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"due\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"backlinks\",\"description\":\"List notes that link to a key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"list_tasks\",\"description\":\"List open tasks across the vault, optionally due on or before today YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"today\":{\"type\":\"string\"}}}},{\"name\":\"daily_note\",\"description\":\"Create (if needed) and return the key of Daily/<date>.md\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"date\":{\"type\":\"string\"}},\"required\":[\"date\"]}}]"
 
 pub fn append_to_note(root: str, key: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let existing = if vellum.note_exists(root.clone(), key.clone())? { vellum.read_note(root.clone(), key.clone())? } else { "".clone() }
@@ -120,6 +120,40 @@ pub fn handle_request(vault_root: str, line: str) -> str needs { std.sys.Fs, sql
                 i += 1u64
             }
             return ok_text(id, if out.is_empty() { "no backlinks".clone() } else { std.text.join(out, "\n") })
+        }
+        if name == "list_tasks" {
+            let today = opt_str(args, "today")
+            let keys = vellum.scan_markdown(vault_root.clone())?
+            let out: Vec<str> = []
+            let i = 0u64
+            while i < keys.len() {
+                let text = vellum.read_note(vault_root.clone(), keys[i].clone())?
+                let ts = vellum.Task.parse(text)
+                let k = 0u64
+                while k < ts.len() {
+                    if !ts[k].done {
+                        let keep = if today.is_empty() { true } else {
+                            match ts[k].due {
+                                .Some(due) => due <= today,
+                                .None => true,
+                            }
+                        }
+                        if keep { out.push(std.text.join([keys[i].clone(), ": ", ts[k].text.clone(), "\n"], "")) }
+                    }
+                    k += 1u64
+                }
+                i += 1u64
+            }
+            return ok_text(id, if out.is_empty() { "no open tasks".clone() } else { std.text.join(out, "") })
+        }
+        if name == "daily_note" {
+            let date = opt_str(args, "date")
+            if date.is_empty() { return err_resp(id, -32602i64, "daily_note: date YYYY-MM-DD required") }
+            let key = vellum.daily_key("Daily".clone(), date)?
+            if !vellum.note_exists(vault_root.clone(), key.clone())? {
+                vellum.write_note(vault_root.clone(), key.clone(), std.text.join(["# ", date, "\n"], ""))?
+            }
+            return ok_text(id, key)
         }
         return err_resp(id, -32601i64, std.text.join(["unknown tool: ", name], ""))
     }

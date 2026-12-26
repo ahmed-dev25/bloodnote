@@ -1,0 +1,97 @@
+namespace vellum
+
+// Tests for settings persistence through the GUI, sidebar width messages,
+// picker drive navigation and the folder-stamp watch poll.
+
+priv fn ex_draw(g: Gui, mut v: ui.View<Msg>) {
+    gui_draw(g, mut v)
+}
+
+test "sidebar width messages widen and narrow within clamped bounds" {
+    let s = AppState {}
+    assert s.sidebar_w == 220u64
+    apply(mut s, .SidebarWider)
+    apply(mut s, .SidebarWider)
+    assert s.sidebar_w == 260u64
+    apply(mut s, .SidebarNarrower)
+    assert s.sidebar_w == 240u64
+    let i = 0u64
+    while i < 20u64 {
+        apply(mut s, .SidebarNarrower)
+        i += 1u64
+    }
+    assert s.sidebar_w == 160u64
+    let j = 0u64
+    while j < 30u64 {
+        apply(mut s, .SidebarWider)
+        j += 1u64
+    }
+    assert s.sidebar_w == 420u64
+}
+
+@tag("native") test "gui toggles persist settings into state.json and restore on load" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "x".clone())?
+        std.sys.Fs.make_dir_all("data")?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ex_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTheme, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .TogglePreview, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SidebarWider, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .SidebarWider, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleFolder("Projects".clone()), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.dark && g.app.preview && g.app.sidebar_w == 260u64
+        // the toggles were written to state.json in the data directory
+        let st = load_settings("data".clone())
+        assert !st.dark && st.preview && st.sidebar_w == 260u64
+        assert st.collapsed.len() == 1u64 && st.collapsed[0u64] == "Projects"
+        // and applying them to a fresh state restores the same UI
+        let s2 = AppState {}
+        st.apply_to(mut s2)
+        assert !s2.dark && s2.preview && s2.sidebar_w == 260u64 && s2.collapsed.len() == 1u64
+    }
+}
+
+@tag("native") test "picker drive message jumps the folder browser to that path" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("Disk/Inner")?
+        let s = load_state("".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ex_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .PickerDrive("Disk".clone()), ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.picker.cwd == "Disk"
+        assert g.app.picker.entries.len() == 1u64 && g.app.picker.entries[0u64].name == "Inner"
+        // the open picker also fills the drives list from the filesystem
+        let _ = ui.dispatch_with(mut w, mut g, .OpenPicker, ex_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.picker_open
+    }
+}
+
+@tag("native") test "folder-stamp watch records a baseline then fires when a folder changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("v/Sub")?
+        write_note("v", "Alpha", "a".clone())?
+        write_note("v/Sub", "Beta", "b".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        // first poll records the baseline without firing
+        assert !dirs_changed_for_vault(mut g)
+        assert g.dir_watch_ok && g.dir_stamps.len() == 2u64
+        assert !dirs_changed_for_vault(mut g)
+        // a changed stamp set (e.g. after a rescan) fires once and then settles
+        g.dir_stamps = []
+        assert dirs_changed_for_vault(mut g)
+        assert !dirs_changed_for_vault(mut g)
+    }
+}

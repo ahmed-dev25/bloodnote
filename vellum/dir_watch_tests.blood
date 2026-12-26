@@ -1,0 +1,47 @@
+namespace vellum
+
+// Tests for the folder-stamp watcher helpers.
+
+test "note_folders lists the root plus each distinct note folder" {
+    let keys = ["Welcome", "Projects/Kickoff", "Projects/Alpha", "Daily/2026-12-26"]
+    let folders = note_folders("C:\\vault", keys)
+    assert folders.len() == 3u64
+    assert folders[0u64] == "C:\\vault"
+    assert folders[1u64] == "C:\\vault\\Projects"
+    assert folders[2u64] == "C:\\vault\\Daily"
+    // no slash keys -> only the root; an empty root becomes "."
+    let only_root = note_folders("".clone(), ["A", "B"])
+    assert only_root.len() == 1u64 && only_root[0u64] == "."
+}
+
+@tag("native") test "dirs_changed detects stamp, length and set differences" {
+    provide { std.sys.Clock.Live } {
+        let t = std.sys.Clock.wall()
+        let a = DirStamp { dir: "x".clone(), modified: t, len: 3u64 }
+        let b = DirStamp { dir: "y".clone(), modified: t, len: 4u64 }
+        let c = DirStamp { dir: "z".clone(), modified: t, len: 4u64 }
+        // same list, same stamps
+        let l1: Vec<DirStamp> = [a.clone(), b.clone()]
+        let l2: Vec<DirStamp> = [a.clone(), b.clone()]
+        assert !dirs_changed(l1.view_of(), l2.view_of())
+        // same set in another order is unchanged (matched by folder name)
+        let l3: Vec<DirStamp> = [b.clone(), a.clone()]
+        assert !dirs_changed(l1.view_of(), l3.view_of())
+        // a folder length change fires
+        let a2 = DirStamp { dir: "x".clone(), modified: t, len: 5u64 }
+        let l4: Vec<DirStamp> = [a2.clone(), b.clone()]
+        assert dirs_changed(l1.view_of(), l4.view_of())
+        // a folder appearing or disappearing fires
+        let l5: Vec<DirStamp> = [a.clone(), b.clone(), c.clone()]
+        assert dirs_changed(l1.view_of(), l5.view_of())
+        let l6: Vec<DirStamp> = [a.clone()]
+        assert dirs_changed(l1.view_of(), l6.view_of())
+        let e: Vec<DirStamp> = []
+        assert !dirs_changed(e.view_of(), e.view_of())
+        assert dirs_changed(e.view_of(), l6.view_of())
+        // a renamed folder (different name, same stamp) fires
+        let b2 = DirStamp { dir: "yy".clone(), modified: t, len: 4u64 }
+        let l7: Vec<DirStamp> = [a.clone(), b2.clone()]
+        assert dirs_changed(l1.view_of(), l7.view_of())
+    }
+}

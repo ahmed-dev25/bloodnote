@@ -1,0 +1,135 @@
+namespace vellum
+
+// Persisted UI settings in %LOCALAPPDATA%\Vellum\state.json (SCOPE F1.3/F7):
+// theme, sidebar visibility + width, preview/backlinks panes and the collapsed
+// sidebar folders. A tiny hand-written JSON object with a tolerant scanner, so
+// missing or unknown fields fall back to defaults and old files keep working.
+
+pub struct Settings {
+    pub dark: bool = true
+    pub sidebar: bool = true
+    pub sidebar_w: u64 = 220u64
+    pub preview: bool = false
+    pub split: bool = false
+    pub collapsed: Vec<str> = [],
+}
+
+pub fn clamp_sidebar_w(w: u64) -> u64 {
+    if w < 160u64 { 160u64 } else if w > 420u64 { 420u64 } else { w }
+}
+
+// Raw text of the value after `"key":` (string contents for a quoted value, or
+// the bare token up to a comma, brace or space).
+fn value_after(raw: str, key: str) -> Option<str> {
+    let needle = std.text.join(["\"", key.clone(), "\":"], "")
+    let at = try { raw.find(needle.clone())? } catch { e => raw.len() }
+    if at >= raw.len() { return .None }
+    let start = at + needle.len()
+    let p = start
+    while p < raw.len() && raw.byte(p) == 32u8 { p += 1u64 }
+    if p >= raw.len() { return .None }
+    if raw.byte(p) == 34u8 {
+        let q = try { raw.find_from("\"", p + 1u64)? } catch { e => raw.len() }
+        if q >= raw.len() { return .None }
+        return .Some(raw[p + 1u64..q].clone())
+    }
+    let e = p
+    while e < raw.len() {
+        let b = raw.byte(e)
+        if b == 44u8 || b == 125u8 || b == 32u8 { break }
+        e += 1u64
+    }
+    .Some(raw[p..e].clone())
+}
+
+fn setting_bool(raw: str, key: str, fallback: bool) -> bool {
+    match value_after(raw, key) {
+        .Some(v) => v == "true",
+        .None => fallback,
+    }
+}
+
+fn setting_u64(raw: str, key: str, fallback: u64) -> u64 {
+    match value_after(raw, key) {
+        .Some(v) => std.text.parse_u64(v) ?? fallback,
+        .None => fallback,
+    }
+}
+
+// Quoted strings inside the JSON array that follows `"key":`.
+fn setting_list(raw: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let needle = std.text.join(["\"", key.clone(), "\":"], "")
+    let at = try { raw.find(needle.clone())? } catch { e => raw.len() }
+    if at >= raw.len() { return out }
+    let lb = try { raw.find_from("[", at + needle.len())? } catch { e => raw.len() }
+    if lb >= raw.len() { return out }
+    let rb = try { raw.find_from("]", lb + 1u64)? } catch { e => raw.len() }
+    if rb >= raw.len() { return out }
+    let inner = raw[lb + 1u64..rb].clone()
+    let i = 0u64
+    while i < inner.len() {
+        if inner.byte(i) == 34u8 {
+            let q = try { inner.find_from("\"", i + 1u64)? } catch { e => inner.len() }
+            if q >= inner.len() { break }
+            out.push(inner[i + 1u64..q].clone())
+            i = q + 1u64
+        } else {
+            i += 1u64
+        }
+    }
+    out
+}
+
+pub fn Settings.parse(raw: str) -> Settings {
+    Settings {
+        dark: setting_bool(raw.clone(), "dark".clone(), true)
+        sidebar: setting_bool(raw.clone(), "sidebar".clone(), true)
+        sidebar_w: clamp_sidebar_w(setting_u64(raw.clone(), "sidebar_w".clone(), 220u64))
+        preview: setting_bool(raw.clone(), "preview".clone(), false)
+        split: setting_bool(raw.clone(), "split".clone(), false)
+        collapsed: setting_list(raw, "collapsed".clone()),
+    }
+}
+
+pub fn Settings.to_json(s: Settings) -> str {
+    let parts: Vec<str> = []
+    parts.push(std.text.join(["\"dark\": ", if s.dark { "true" } else { "false" }], ""))
+    parts.push(std.text.join(["\"sidebar\": ", if s.sidebar { "true" } else { "false" }], ""))
+    parts.push(std.text.join(["\"sidebar_w\": ", std.text.show(s.sidebar_w)], ""))
+    parts.push(std.text.join(["\"preview\": ", if s.preview { "true" } else { "false" }], ""))
+    parts.push(std.text.join(["\"split\": ", if s.split { "true" } else { "false" }], ""))
+    parts.push(std.text.join(["\"collapsed\": ", vellum.mcp.json_array(s.collapsed.view_of())], ""))
+    std.text.join(["{", std.text.join(parts, ", "), "}"], "")
+}
+
+pub fn settings_of(s: AppState) -> Settings {
+    Settings { dark: s.dark, sidebar: s.sidebar, sidebar_w: clamp_sidebar_w(s.sidebar_w), preview: s.preview, split: s.split, collapsed: s.collapsed.clone() }
+}
+
+pub fn Settings.apply_to(st: Settings, mut s: AppState) {
+    s.dark = st.dark
+    s.sidebar = st.sidebar
+    s.sidebar_w = clamp_sidebar_w(st.sidebar_w)
+    s.preview = st.preview
+    s.split = st.split
+    s.collapsed = st.collapsed.clone()
+}
+
+pub fn settings_file(dir: str) -> str {
+    if dir.is_empty() { "".clone() } else { std.text.join([dir.clone(), "state.json"], "") }
+}
+
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
+    let p = settings_file(dir.clone())
+    if p.is_empty() { return Settings {} }
+    let raw = try { std.sys.Fs.read_text(p)? } catch { e => "".clone() }
+    if raw.is_empty() { return Settings {} }
+    Settings.parse(raw)
+}
+
+pub fn save_settings(dir: str, s: AppState) needs { std.sys.Fs } {
+    let p = settings_file(dir.clone())
+    if p.is_empty() { return }
+    write_local_atomic(p, settings_of(s).to_json())
+}

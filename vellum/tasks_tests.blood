@@ -70,3 +70,15 @@ test "tasks toggle is its own inverse for parsed tasks" (seed: u64, mut t: std.T
         assert b == src
     }
 }
+
+
+test "ascii task markers: ?? due and ? completed dates" {
+    let src = "- [ ] late ?? 2026-12-20\n- [ ] plain\n- [x] done ? 2026-12-21\n- [ ] q? not a date\n"
+    let ts = Task.parse(src)
+    assert ts.len() == 4u64
+    assert ts[0u64].due is .Some(_) && ts[0u64].due == .Some("2026-12-20")
+    assert ts[1u64].due is .None
+    assert ts[2u64].completed is .Some(_) && ts[2u64].completed == .Some("2026-12-21")
+    assert ts[2u64].due is .None
+    assert ts[3u64].due is .None
+}

@@ -133,3 +133,18 @@ pub fn Picker.recent_entries(recent: [str]) -> Vec<PickerEntry> {
     }
     out
 }
+
+// Existing drive roots ("C:\\", "D:\\", ...) so the folder browser can start
+// from any drive without a native OS dialog.
+pub fn picker_roots() -> Vec<PickerEntry> needs { std.sys.Fs } {
+    let out: Vec<PickerEntry> = []
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let i = 0u64
+    while i < letters.len() {
+        let d = std.text.join([letters[i..i + 1u64].clone(), ":\\"], "")
+        let ok = try { std.sys.Fs.exists(d.clone())? } catch { e => false }
+        if ok { out.push(PickerEntry { name: d.clone(), path: d }) }
+        i += 1u64
+    }
+    out
+}

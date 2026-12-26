@@ -58,6 +58,9 @@ pub enum Msg {
     RenameChanged(str),
     RenameSubmit,
     DeleteNote,
+    SidebarWider,
+    SidebarNarrower,
+    PickerDrive(str),
 }
 
 @derive(Eq)
@@ -102,6 +105,7 @@ pub struct AppState {
     pub rename_text: str = ""
     pub delete_armed: bool = false
     pub pending_notes: Vec<u64> = []
+    pub sidebar_w: u64 = 220u64
     pub dark: bool = true,
 }
 
@@ -132,7 +136,10 @@ pub struct Gui {
     pub last_index_ms: u64 = 0u64
     pub tasks_cache: Vec<TaskItem> = []
     pub tasks_dirty: bool = true
-    pub last_tasks_ms: u64 = 0u64,
+    pub last_tasks_ms: u64 = 0u64
+    pub dir_stamps: Vec<DirStamp> = []
+    pub dir_watch_ok: bool = false
+    pub drives: Vec<PickerEntry> = [],
 }
 
 // Full key path of the `v.editor` call in gui_draw:
@@ -359,6 +366,9 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         .RenameChanged(t) => s.rename_text = t
         .RenameSubmit => {}
         .DeleteNote => {}
+        .SidebarWider => s.sidebar_w = clamp_sidebar_w(s.sidebar_w + 20u64)
+        .SidebarNarrower => s.sidebar_w = clamp_sidebar_w(if s.sidebar_w > 20u64 { s.sidebar_w - 20u64 } else { 160u64 })
+        .PickerDrive(_) => {}
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
             if !s.notes.is_empty() { switch_note(mut s, (s.selected + 1u64) % s.notes.len()) }
@@ -856,6 +866,12 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let is_daily = msg == .OpenDaily
     let is_rename_submit = msg == .RenameSubmit
     let is_delete = msg == .DeleteNote
+    let drive_target: Option<str> = if msg is .PickerDrive(p) { .Some(p.clone()) } else { .None }
+    let settings_msg = msg == .ToggleTheme || msg == .ToggleSidebar || msg == .TogglePreview || msg == .ToggleSplit || msg == .SidebarWider || msg == .SidebarNarrower || msg is .ToggleFolder(_)
+    if drive_target is .Some(p) {
+        g.app.picker.jump(p)
+        return cmds
+    }
     let is_palette_toggle = msg == .TogglePalette || msg == .ClosePalette
     let was_pal = g.app.palette_open
     if is_delete {
@@ -921,6 +937,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     apply(mut g.app, move msg)
     ensure_selected_loaded(mut g)
     if g.app.palette_open != was_pal || is_palette_toggle { g.refocus = true }
+    if settings_msg { save_settings(g.data_dir.clone(), g.app.clone()) }
     // Panels are rebuilt on demand (keeps idle memory low on large vaults).
     if opens_panels {
         g.index_dirty = true
@@ -1003,6 +1020,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if is_pick {
         g.app.picker = Picker.open(g.app.vault_root.clone())
         g.app.picker_open = true
+        if g.drives.is_empty() { g.drives = picker_roots() }
         return cmds
     }
     if is_up {
@@ -1267,6 +1285,25 @@ pub fn stat_changed(mut g: Gui) -> bool needs { std.sys.Fs } {
 // and leaves the clicked byte offset in w.eph.caret / w.eph.selection; copy it
 // into the shared document and clear the scene overlay so its single-line key
 // handling never sees a stale multiline caret.
+// Folder-stamp watch poll: true when a vault folder gained/lost entries since the
+// last poll (external add/remove/rename anywhere in the vault). The caller then
+// runs rescan_vault. First call only records the baseline.
+pub fn dirs_changed_for_vault(mut g: Gui) -> bool needs { std.sys.Fs } {
+    if g.app.vault_root.is_empty() { return false }
+    let folders = note_folders(g.app.vault_root.clone(), note_keys(g.app.notes.view_of()).view_of())
+    let now = snapshot_dirs(folders.view_of())
+    if !g.dir_watch_ok {
+        g.dir_watch_ok = true
+        g.dir_stamps = now
+        return false
+    }
+    if dirs_changed(g.dir_stamps.view_of(), now.view_of()) {
+        g.dir_stamps = now
+        return true
+    }
+    false
+}
+
 pub fn absorb_click_caret<Msg>(mut w: ui.Scene<Msg>, mut g: Gui) {
     let field = body_field()
     match w.eph.selection {
@@ -1330,7 +1367,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
             if s.sidebar {
                 let rows = sidebar_rows(s.notes.view_of(), s.collapsed.view_of())
                 let sel_now = if count == 0u64 { 0u64 } else { s.selected % count }
-                v.scroll("sidebar_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 220.0 }, h: .Fill, gap: 4.0, style: side }, |mut v| {
+                v.scroll("sidebar_scroll", ui.Box { w: ui.Sizing.Fixed { pt: s.sidebar_w.to_f32() }, h: .Fill, gap: 4.0, style: side }, |mut v| {
                     v.text("side_label", "VAULT — ${std.text.show(count)} NOTES", muted)
                     let ri = 0u64
                     let max_rows = if rows.len() < 300u64 { rows.len() } else { 300u64 }
@@ -1434,6 +1471,8 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         v.button("cmd_daily", "Daily", .OpenDaily)
                         v.button("cmd_preview", "Preview", .TogglePreview)
                         v.button("cmd_backlinks", "Backlinks", .ToggleSplit)
+                        v.button("cmd_side_minus", "Sidebar −", .SidebarNarrower)
+                        v.button("cmd_side_plus", "Sidebar +", .SidebarWider)
                         v.button("palette_close", "Close (Esc)", .ClosePalette)
                     }
                     v.field("vault_path", "Vault folder path", s.vault_input.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .VaultPathChanged(q) })
@@ -1454,6 +1493,16 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                             v.button("picker_use", "Open this folder", .PickerUse)
                             v.button("picker_new", "New vault here", .NewVaultHere)
                             v.button("picker_cancel", "Cancel", .ClosePicker)
+                        }
+                        if g.drives.len() > 0u64 {
+                            v.row("picker_drives", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                                v.text("picker_drives_label", "Drives:", muted)
+                                let di = 0u64
+                                while di < g.drives.len() {
+                                    v.button("drive_${di}", g.drives[di].name.clone(), .PickerDrive(g.drives[di].path.clone()))
+                                    di += 1u64
+                                }
+                            }
                         }
                         let pcount = s.picker.entries.len()
                         let pi = 0u64
@@ -1558,6 +1607,8 @@ pub fn main() -> u8 {
             }
             .None => {}
         }
+        let st = load_settings(data_dir.clone())
+        st.apply_to(mut mut_state)
         let .Some(g0) = Gui.open(mut_state) else { return 2u8 }
         let g = g0
         g.data_dir = data_dir
@@ -1577,6 +1628,7 @@ pub fn main() -> u8 {
         g.refocus = false
         let last_rescan = now_ms()
         let last_stat = now_ms()
+        let last_dirwatch = now_ms()
         while !w.quit {
             let was_editor = w.eph.focus == body_field()
             let was_palette = g.app.palette_open
@@ -1642,7 +1694,15 @@ pub fn main() -> u8 {
                     process_pending(mut w, mut g)
                 }
             }
-            // Full vault rescan (3 s) picks up adds/removes/edits in other notes.
+            // Folder-stamp watch (250 ms): adds/removes/renames anywhere in the vault.
+            if !loading && now >= last_dirwatch + 250u64 {
+                last_dirwatch = now
+                if dirs_changed_for_vault(mut g) {
+                    rescan_vault(mut g)
+                    process_pending(mut w, mut g)
+                }
+            }
+            // Full vault rescan (3 s) picks up edits in other notes.
             if !loading && now >= last_rescan + 3000u64 {
                 last_rescan = now
                 rescan_vault(mut g)
@@ -1655,6 +1715,7 @@ pub fn main() -> u8 {
             }
         }
         if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
+        save_settings(g.data_dir.clone(), g.app.clone())
         0u8
     }
 }

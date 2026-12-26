@@ -43,3 +43,22 @@ namespace vellum
         assert r.contains("Notes/One") && r.contains("Two")
     }
 }
+
+@tag("native") test "mcp list_tasks and daily_note" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "A", "- [ ] open one ?? 2026-12-20\n- [ ] future ?? 2027-01-05\n- [x] finished\n")?
+        write_note("v", "B", "- [ ] plain task\n")?
+        let list = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/list\"}")?
+        assert list.contains("list_tasks") && list.contains("daily_note")
+        let r1 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"list_tasks\",\"arguments\":{}}}")?
+        assert r1.contains("open one") && r1.contains("future") && r1.contains("plain task") && !r1.contains("finished")
+        let r2 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"list_tasks\",\"arguments\":{\"today\":\"2026-12-26\"}}}")?
+        assert r2.contains("open one") && !r2.contains("future") && r2.contains("plain task")
+        let r3 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"daily_note\",\"arguments\":{\"date\":\"2026-12-26\"}}}")?
+        assert r3.contains("Daily/2026-12-26")
+        assert note_exists("v".clone(), "Daily/2026-12-26".clone())?
+        let r4 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"daily_note\",\"arguments\":{}}}")?
+        assert r4.contains("\"error\"")
+    }
+}

@@ -1,0 +1,122 @@
+namespace vellum.bench
+
+// In-app frame benchmark (headless Scene, CPU draw/layout/present path only):
+// full frame with sidebar + a 20,000-line editor + preview + backlinks over a
+// 401-note synthetic vault, palette-filter frame, and a typing/edit frame.
+// Build: blood build vellum.bench.main -o dist\bench.exe   Run: dist\bench.exe
+// Output: tab-separated "<name>\t<microseconds per frame>" lines.
+
+fn bench_draw(g: vellum.Gui, mut v: ui.View<vellum.Msg>) {
+    vellum.gui_draw(g, mut v)
+}
+
+fn bench_on(mut g: vellum.Gui, move msg: vellum.Msg, move cmds: ui.Cmds<vellum.Msg>) -> ui.Cmds<vellum.Msg> needs { std.sys.Fs, std.sys.Clock } {
+    vellum.gui_on(mut g, move msg, cmds)
+}
+
+fn bench_join(lines: Vec<str>) -> str {
+    std.text.join(lines, "\n")
+}
+
+fn bench_num(n: u64) -> str {
+    if n < 10u64 { return std.text.join(["000", std.text.show(n)], "") }
+    if n < 100u64 { return std.text.join(["00", std.text.show(n)], "") }
+    if n < 1000u64 { return std.text.join(["0", std.text.show(n)], "") }
+    std.text.show(n)
+}
+
+fn bench_note(i: u64) -> str {
+    let lines: Vec<str> = []
+    let l = 0u64
+    while l < 12u64 {
+        let target = (i + l + 1u64) % 400u64
+        lines.push(std.text.join(["See [[Note-", bench_num(target), "]] and task ", std.text.show(l), " about project ", std.text.show(i % 40)], ""))
+        l += 1u64
+    }
+    lines.push("- [ ] Open task in note".clone())
+    lines.push(std.text.show(i))
+    bench_join(lines)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let docs: Vec<vellum.NoteDoc> = []
+        let i = 0u64
+        while i < 400u64 {
+            let key = std.text.join(["Notes/Note-", bench_num(i)], "")
+            let text = std.text.join(["# Note ", std.text.show(i), "\n", bench_note(i)], "")
+            docs.push(vellum.NoteDoc { key: key, text: text })
+            i += 1u64
+        }
+        // Current note: 20,000 lines (~2.1 MB) with links, headings and tasks.
+        let big: Vec<str> = []
+        let b = 0u64
+        while b < 20000u64 {
+            if b % 100u64 == 0u64 {
+                big.push(std.text.join(["## Section ", std.text.show(b), "\n- [ ] task ", std.text.show(b), " in the long note"], ""))
+            } else {
+                big.push(std.text.join(["Line ", std.text.show(b), ": lorem ipsum dolor sit amet consectetur adipiscing elit with a [[Note-0007]] link"], ""))
+            }
+            b += 1u64
+        }
+        docs.push(vellum.NoteDoc { key: "Big", text: bench_join(big) })
+        let s0 = vellum.open_state("bench", "bench", docs) ?? vellum.AppState {}
+        let last = s0.notes.len() - 1u64
+        vellum.apply(mut s0, .Select(last))
+        s0.sidebar = true
+        s0.preview = true
+        s0.split = true
+        let .Some(g0) = vellum.Gui.open(s0) else { return 2u8 }
+        let g = g0
+        let w = ui.Scene.open_in<vellum.Msg>(1u64, 256u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        // Build the cached link index, task list and preview (not timed).
+        g.app.tasks_open = true
+        vellum.sync_turn(mut g, 1000000000000u64)
+        g.app.tasks_open = false
+        // Warm-up frames.
+        let wu = 0u64
+        while wu < 10u64 {
+            let _ = ui.dispatch_with(mut w, mut g, .ToggleTheme, bench_draw, bench_on)
+            wu += 1u64
+        }
+        // Full frame: sidebar + 20k-line editor + preview + backlinks.
+        let n = 100u64
+        let t0 = std.sys.Clock.now()
+        let k = 0u64
+        while k < n {
+            let _ = ui.dispatch_with(mut w, mut g, .ToggleTheme, bench_draw, bench_on)
+            k += 1u64
+        }
+        let t1 = std.sys.Clock.now()
+        let full_us = (t1 - t0) / 1000u64 / n
+        // Palette frame: palette open with a query over the 401 notes.
+        vellum.apply(mut g.app, .TogglePalette)
+        vellum.apply(mut g.app, .SearchChanged("project 7".clone()))
+        let t2 = std.sys.Clock.now()
+        let k2 = 0u64
+        while k2 < n {
+            let _ = ui.dispatch_with(mut w, mut g, .ToggleTheme, bench_draw, bench_on)
+            k2 += 1u64
+        }
+        let t3 = std.sys.Clock.now()
+        let pal_us = (t3 - t2) / 1000u64 / n
+        vellum.apply(mut g.app, .ClosePalette)
+        // Edit frame: insert one character into the shared document, then redraw.
+        w.input_with(mut g, .Focus(vellum.body_field()), bench_draw, bench_on)
+        let m = 50u64
+        let t4 = std.sys.Clock.now()
+        let k3 = 0u64
+        while k3 < m {
+            let _ = vellum.EditorDoc.insert(mut w, mut g.editor, 0u64, "x".clone())
+            let _ = w.step_with(g, mut sh, ui.OutlineText {}, bench_draw)
+            k3 += 1u64
+        }
+        let t5 = std.sys.Clock.now()
+        let edit_us = (t5 - t4) / 1000u64 / m
+        let out = std.text.join(["frame_full_us\t", std.text.show(full_us), "\nframe_palette_us\t", std.text.show(pal_us), "\nedit_frame_us\t", std.text.show(edit_us), "\nnotes\t401\neditor_lines\t20000\nframes\t", std.text.show(n), "\n"], "")
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(out).view_of())? } catch { std.sys.IoError { .. } => () }
+        0u8
+    }
+}

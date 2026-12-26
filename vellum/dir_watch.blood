@@ -1,0 +1,66 @@
+namespace vellum
+
+// Folder-stamp watcher: polls the modification stamp of every folder that holds
+// vault notes (plus the vault root). Adding, removing or renaming a note updates
+// its folder's stamp, so external structural changes are noticed within one poll
+// (~250 ms) without re-reading every note on each tick. Content edits of the
+// open note are handled separately by the 150 ms stat probe in app.blood.
+
+pub struct DirStamp {
+    pub dir: str,
+    pub modified: std.time.Timestamp,
+    pub len: u64,
+}
+
+// Distinct folders (as filesystem paths) that contain notes in `keys`, starting
+// with the vault root.
+pub fn note_folders(root: str, keys: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let r = if root.is_empty() { ".".clone() } else { root.clone() }
+    out.push(r.clone())
+    let i = 0u64
+    while i < keys.len() {
+        let folder = parent_folder(keys[i].clone())
+        if !folder.is_empty() {
+            let path = join_dir(r.clone(), folder)
+            if !out.contains(path.clone()) { out.push(path) }
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn snapshot_dirs(dirs: [str]) -> Vec<DirStamp> needs { std.sys.Fs } {
+    let out: Vec<DirStamp> = []
+    let i = 0u64
+    while i < dirs.len() {
+        let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(dirs[i].clone())?) } catch { e => .None }
+        match st {
+            .Some(s) => out.push(DirStamp { dir: dirs[i].clone(), modified: s.modified, len: s.len }),
+            .None => {}
+        }
+        i += 1u64
+    }
+    out
+}
+
+// True when the folder set or any folder stamp differs from the previous poll.
+pub fn dirs_changed(prev: [DirStamp], now: [DirStamp]) -> bool {
+    if prev.len() != now.len() { return true }
+    let i = 0u64
+    while i < prev.len() {
+        let p = prev[i]
+        let found = false
+        let j = 0u64
+        while j < now.len() {
+            if now[j].dir == p.dir {
+                found = true
+                if !(now[j].modified == p.modified && now[j].len == p.len) { return true }
+            }
+            j += 1u64
+        }
+        if !found { return true }
+        i += 1u64
+    }
+    false
+}

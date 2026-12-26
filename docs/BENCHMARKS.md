@@ -24,15 +24,15 @@ Only Vellum has real measurements so far (below). Comparator columns and most in
 
 | Metric | How to measure | Target | Vellum | Obsidian | solomd | Lokus |
 |---|---|---|---:|---:|---:|---:|
-| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.75 MB installer + ~8.0 MB binaries | TBD | TBD | TBD |
+| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.76 MB installer + ~8.1 MB binaries | TBD | TBD | TBD |
 | Idle RAM (7-note demo vault) | Working set after 4 s | 35–60 MB | 62.5 MB | TBD | TBD | TBD |
-| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 72.5 MB | TBD | TBD | TBD |
-| Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 919 ms | TBD | TBD | TBD |
-| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,207 ms | TBD | TBD | TBD |
+| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 70.4 MB | TBD | TBD | TBD |
+| Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 922 ms | TBD | TBD | TBD |
+| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,157 ms | TBD | TBD | TBD |
 | Search 10,000 notes (interactive) | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 2,511 ms) | TBD | TBD | TBD |
-| Full frame (sidebar+editor+backlinks) | frame timer | <1 ms | TBD | TBD | TBD | TBD |
+| Full frame (sidebar+editor+backlinks) | frame timer | <1 ms | 8.2 ms headless CPU (401 notes, 20k-line note); edit frame 48 ms | TBD | TBD | TBD |
 | Scroll frame, 60,000-line note | frame timer | <1 ms | TBD | TBD | TBD | TBD |
-| Command palette open + filter 5,000 | Input → frame | <1 ms | TBD | TBD | TBD | TBD |
+| Command palette open + filter 5,000 | Input → frame | <1 ms | 8.1 ms headless CPU (includes full frame) | TBD | TBD | TBD |
 | CLI `read` one note (incl. process start) | fresh `vellum.com read` | — | 40.1 ms | n/a | n/a | n/a |
 | CLI `files` scan (10,000 notes) | fresh `vellum.com files` | — | 507.5 ms | n/a | n/a | n/a |
 | CLI `backlinks` (10,000 notes) | fresh `vellum.com backlinks` | — | 2,081.3 ms | n/a | n/a | n/a |
@@ -94,12 +94,23 @@ Run-to-run variance on this laptop is large (identical code measured `files` at 
 
 | Metric | 7-note demo vault | 10,000-note vault |
 |---|---:|---:|
-| Start → visible window (`MainWindowHandle` non-zero) | 919 ms (1108, 919, 872) | 1,207 ms (1220, 1158, 1207) |
-| Working set after 4 s | 62.5 MB (62.5, 62.4, 62.5) | 72.5 MB (72.5, 75.2, 71.4) |
-| Executable size | 1.71 MB (`vellum.exe`), 6.30 MB (`vellum.com`) | same |
+| Start → visible window (`MainWindowHandle` non-zero) | 922 ms (1186, 922, 918) | 1,157 ms (1190, 1157, 1105) |
+| Working set after 4 s | 62.5 MB (62.5, 62.5, 62.5) | 70.4 MB (71.7, 70.4, 70.4) |
+| Executable size | 1.74 MB (`vellum.exe`), 6.31 MB (`vellum.com`), 2.76 MB installer | same |
 
 **Honest reading:** startup now lists the vault keys only and reads note bodies in 96-note batches while the window is already up (10k-note start-to-window went from 1,682 ms to ~1.2 s), but the first frame still builds the visible sidebar rows, so it remains far above the 150 ms goal and slower than the floor on a small vault. RAM is above the 35–60 MB target (≈62–72 MB with the UI framework loaded and all note texts in memory; the link index and task list are built on demand only when their panels are open). Both stay real losses for v1.1.
 
+## Measured: 2026-12-26, in-app frame bench (`dist\bench.exe`, headless Scene CPU path)
+
+**Method:** `blood build vellum.bench.main -o dist\bench.exe` then `dist\bench.exe` (two runs; results agree within ~2%). A synthetic 401-note vault (400 notes with links + one 20,000-line / ~2.1 MB note as the open note), sidebar + editor + preview (400 preview lines) + backlinks all visible. Each frame is a full `ui.Scene` draw/layout/present step on the **headless** backend (CPU only — no GPU upload/present cost, no native window), forced by dispatching a state-changing message per frame. 10 warm-up frames discarded; 100 frames timed.
+
+| Scenario | µs per frame (run 1 / run 2) | ms per frame | Implied fps (CPU side) |
+|---|---:|---:|---:|
+| Full frame: sidebar + 20,000-line editor + preview + backlinks | 8,205 / 8,122 | 8.2 | ~122 |
+| Palette open with query "project 7" (full frame + palette results) | 8,064 / 8,069 | 8.1 | ~124 |
+| Typing frame: insert one character into the 20,000-line note, then redraw | 48,563 / 48,208 | 48.4 | ~21 |
+
+**Honest reading:** the full frame and palette are ~8 ms each — about 8× over the <1 ms budget — and **typing in a 20,000-line note costs ~48 ms per edit frame** (redrawing 2.1 MB of editor text through layout/shaping on every edit). The palette adds essentially nothing on top of the full frame. This is a real bottleneck for large notes; fixing it needs visible-range editor layout (text virtualization) or upstream `pkg/ui` editor support. Not measured: native GPU present cost, scroll frames, and a 60,000-line note in the editor (the editor was fed a 20,000-line note here; the 60,000-line fixture is used for CLI reads/searches above).
 ### Comparators (Obsidian, solomd, Lokus) — not yet measured
 
 No comparator rows are filled in. Measuring them needs the same fixtures opened in each app on the same machine and interactive timings (cold start, keystroke to results, scroll frame) captured by hand; those apps are not installed on the benchmark machine, so no numbers are claimed. When added, record versions, settings (e.g. Obsidian community plugins off, default theme), and publish losses as well as wins.

@@ -60,6 +60,26 @@ fn date_after_marker(s: str, m0: u8, m1: u8, m2: u8, m3: u8, has4: bool) -> Opti
     .None
 }
 
+// ASCII fallback markers "?? YYYY-MM-DD" (due) and "? YYYY-MM-DD" (completed),
+// for vaults that cannot type the emoji. A single "?" never matches inside "??".
+fn date_after_ascii(s: str, double_q: bool) -> Option<str> {
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == 63u8 {
+            let is_double = i + 1u64 < s.len() && s.byte(i + 1u64) == 63u8
+            let prev_q = i > 0u64 && s.byte(i - 1u64) == 63u8
+            if is_double == double_q && (double_q || !prev_q) {
+                let j = i + (if double_q { 2u64 } else { 1u64 })
+                let k = j
+                while k < s.len() && s.byte(k) == 32u8 { k += 1u64 }
+                if k < s.len() && is_date_at(s, k) { return .Some(s[k..k + 10u64].clone()) }
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
 fn parse_line(raw: str, line_no: u64, line_start: u64) -> Option<Task> {
     let i = 0u64
     while i < raw.len() && (raw.byte(i) == 32u8 || raw.byte(i) == 9u8) { i += 1u64 }
@@ -73,8 +93,16 @@ fn parse_line(raw: str, line_no: u64, line_start: u64) -> Option<Task> {
     let done = state == 120u8 || state == 88u8
     if state != 32u8 && !done { return .None }
     let text = raw[i + 5u64..raw.len()].trim().clone()
-    let due = date_after_marker(text, 240u8, 159u8, 147u8, 133u8, true)
-    let completed = date_after_marker(text, 226u8, 156u8, 133u8, 0u8, false)
+    let due_emoji = date_after_marker(text.clone(), 240u8, 159u8, 147u8, 133u8, true)
+    let due: Option<str> = match due_emoji {
+        .Some(d) => .Some(d),
+        .None => date_after_ascii(text.clone(), true),
+    }
+    let done_emoji = date_after_marker(text.clone(), 226u8, 156u8, 133u8, 0u8, false)
+    let completed: Option<str> = match done_emoji {
+        .Some(d) => .Some(d),
+        .None => date_after_ascii(text.clone(), false),
+    }
     .Some(Task {
         line: line_no,
         check_at: line_start + i + 2u64,
