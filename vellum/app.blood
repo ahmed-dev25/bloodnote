@@ -336,13 +336,55 @@ pub fn open_vault_now(mut s: AppState, path: str) needs { std.sys.Fs } {
     if !ok { s.status = "open failed".clone() }
 }
 
-pub fn on_full(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+pub fn recent_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("LOCALAPPDATA") {
+        .Some(base) => std.text.join([base.clone(), "\\Vellum\\recent.txt"], ""),
+        .None => "".clone(),
+    }
+}
+
+pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let p = recent_path()
+    if p.is_empty() { return out }
+    let text = try { std.sys.Fs.read_text(p)? } catch { e => "".clone() }
+    let lines = text.lines()
+    let i = 0u64
+    while i < lines.len() {
+        let l = lines[i].trim()
+        if !l.is_empty() && out.len() < 10u64 { out.push(l.clone()) }
+        i += 1u64
+    }
+    out
+}
+
+pub fn save_recent(recent: [str]) needs { std.sys.Env, std.sys.Fs } {
+    let p = recent_path()
+    if p.is_empty() { return }
+    let dir = std.path.parent(p.clone()) ?? "".clone()
+    if !dir.is_empty() {
+        let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { e => false }
+    }
+    let parts: Vec<str> = []
+    let k = 0u64
+    while k < recent.len() {
+        parts.push(recent[k].clone())
+        k += 1u64
+    }
+    let text = std.text.join([std.text.join(parts, "\n"), "\n"], "")
+    let _ = try { std.sys.Fs.write_atomic(p, std.bytes.of_str(text).view_of())?; true } catch { e => false }
+}
+
+pub fn on_full(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env } {
     let is_save = msg == .Save
     let is_open = msg == .OpenVault
     apply(mut s, move msg)
     if is_open {
         let path = s.vault_input.trim().clone()
-        if !path.is_empty() { open_vault_now(mut s, path) }
+        if !path.is_empty() {
+            open_vault_now(mut s, path)
+            save_recent(s.recent.view_of())
+        }
         return
     }
     if is_save {
@@ -363,7 +405,17 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault".clone() }
         let mut_state = load_state(root)
-        mut_state.recent.push(mut_state.vault_root.clone())
+        let saved = load_recent()
+        let si = 0u64
+        while si < saved.len() {
+            if !mut_state.recent.contains(saved[si]) && saved[si] != mut_state.vault_root {
+                mut_state.recent.push(saved[si].clone())
+            }
+            si += 1u64
+        }
+        if !mut_state.recent.contains(mut_state.vault_root) {
+            mut_state.recent.push(mut_state.vault_root.clone())
+        }
         ui.app.run("Vellum", 1100.0, 720.0, mut_state, draw, |mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>| { on_full(mut s, move msg, mut cmds) })
     }
 }
