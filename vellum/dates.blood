@@ -1,0 +1,79 @@
+namespace vellum
+
+// Civil-date helpers for daily notes (M5). Pure conversions from Unix seconds
+// to "YYYY-MM-DD" (Howard Hinnant's civil_from_days algorithm) plus a parser
+// for std.time.Timestamp's debug text, so the GUI can name today's daily note
+// without any extra package.
+
+// (year, month, day) for a count of days since 1970-01-01 (negative = earlier).
+pub fn civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z = z0 + 719468i64
+    let era = (if z >= 0i64 { z } else { z - 146096i64 }) / 146097i64
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let yr = if m <= 2i64 { y + 1i64 } else { y }
+    (yr, m, d)
+}
+
+fn pad2(n: i64) -> str {
+    if n < 10i64 {
+        std.text.join(["0", std.text.show(n)], "")
+    } else {
+        std.text.show(n)
+    }
+}
+
+fn pad4(y: i64) -> str {
+    let s = std.text.show(y)
+    if y >= 1000i64 { return s }
+    if y >= 100i64 { return std.text.join(["0", s], "") }
+    if y >= 10i64 { return std.text.join(["00", s], "") }
+    std.text.join(["000", s], "")
+}
+
+// "YYYY-MM-DD" for seconds since the Unix epoch (floor division, so -1 is 1969-12-31).
+pub fn date_from_unix_secs(secs: i64) -> str {
+    let days = if secs >= 0i64 { secs / 86400i64 } else { (secs - 86399i64) / 86400i64 }
+    let (y, m, d) = civil_from_days(days)
+    std.text.join([pad4(y), "-", pad2(m), "-", pad2(d)], "")
+}
+
+// Parses the nanoseconds out of `std.text.show(std.sys.Clock.wall())`, whose
+// form is "Timestamp { ns: <digits> }". Returns 0 when the text has no digits.
+pub fn timestamp_ns_from_show(shown: str) -> i64 {
+    let at = try { shown.find("ns: ")? } catch { e => shown.len() }
+    let start = if at < shown.len() { at + 4u64 } else { 0u64 }
+    let ns = 0i64
+    let i = start
+    while i < shown.len() && ns < 1000000000000000000i64 {
+        let c = shown.byte(i)
+        if c < 48u8 || c > 57u8 { break }
+        ns = ns * 10i64 + (c - 48u8).to_i64()
+        i += 1u64
+    }
+    ns
+}
+
+// Today's local date as "YYYY-MM-DD" (UTC date shifted by the host zone offset).
+pub fn today_string() -> str needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let ns = timestamp_ns_from_show(std.text.show(wall))
+    let offset_s = try { std.sys.Clock.zone_offset(wall)? } catch { e => 0i64 }
+    let secs = ns / 1000000000i64
+    date_from_unix_secs(secs + offset_s)
+}
+
+// "Daily/<date>" key for today's daily note.
+pub fn today_daily_key() -> str needs { std.sys.Clock } {
+    try { daily_key("Daily".clone(), today_string())? } catch { e => "Daily".clone() }
+}
+
+// True when `key` looks like a daily-note key ("Daily/YYYY-MM-DD").
+pub fn is_daily_key(key: str) -> bool {
+    key.starts_with("Daily/") && key.len() == 16u64
+}

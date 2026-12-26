@@ -1,80 +1,61 @@
 namespace vellum
 
-// Pure caret/selection arithmetic behind the multiline editor's key handling.
-// The GUI decodes ui.EditKey chords (arrows, Home/End, Backspace/Delete with
-// grapheme/word/line units, Shift-extend) and applies these byte-offset rules
-// to the focused EditorDoc. All offsets are UTF-8 byte offsets into the text.
+// Caret/selection arithmetic behind the multiline editor's key handling.
+// Grapheme-cluster and word stepping delegate to `ui.edit_step` (the same
+// UAX#29 stepping single-line fields use), so the multiline editor and the
+// one-line fields move identically. Line edges are per source line here
+// (Home/End), unlike ui.edit_step's single-field buffer edges.
 
 pub fn norm_sel(sel: ui.doc.Selection) -> (u64, u64) {
     if sel.anchor <= sel.caret { (sel.anchor, sel.caret) } else { (sel.caret, sel.anchor) }
 }
 
-fn is_cont(b: u8) -> bool { (b & 192u8) == 128u8 }
-
-fn is_space(b: u8) -> bool { b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 }
-
-// Start byte of the codepoint before `at` (clamped); 0 at the start.
-pub fn prev_char(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
-    if at == 0u64 { return 0u64 }
-    let back = at - 1u64
-    while back > 0u64 && is_cont(text.byte(back)) { back -= 1u64 }
-    back
-}
-
-// Start byte of the codepoint after the one at `at` (clamped); len at the end.
-pub fn next_char(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
-    if at >= text.len() { return text.len() }
-    let fwd = at + 1u64
-    while fwd < text.len() && is_cont(text.byte(fwd)) { fwd += 1u64 }
-    fwd
-}
-
-// Word-left: skip whitespace, then skip non-whitespace.
-pub fn word_left(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
-    let p = at
-    while p > 0u64 && is_space(text.byte(p - 1u64)) { p -= 1u64 }
-    while p > 0u64 && !is_space(text.byte(p - 1u64)) { p -= 1u64 }
-    p
-}
-
-// Word-right: skip whitespace, then skip non-whitespace.
-pub fn word_right(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
-    let p = at
-    while p < text.len() && is_space(text.byte(p)) { p += 1u64 }
-    while p < text.len() && !is_space(text.byte(p)) { p += 1u64 }
-    p
-}
-
-pub fn line_left(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
+fn src_line_start(text: str, at: u64) -> u64 {
     let p = at
     while p > 0u64 && text.byte(p - 1u64) != 10u8 { p -= 1u64 }
     p
 }
 
-// Caret offset of the end of the line (the '\n' position, or text length).
-pub fn line_right(text: str, at0: u64) -> u64 {
-    let at = if at0 > text.len() { text.len() } else { at0 }
+fn src_line_end(text: str, at: u64) -> u64 {
     let p = at
     while p < text.len() && text.byte(p) != 10u8 { p += 1u64 }
     p
 }
 
+// Moves the caret one grapheme cluster, word, or source-line edge in `text`.
 pub fn move_caret(text: str, caret: u64, unit: ui.CaretUnit, right: bool) -> u64 {
+    let n = text.len()
+    let at = if caret > n { n } else { caret }
     match unit {
-        .Grapheme => if right { next_char(text, caret) } else { prev_char(text, caret) }
-        .Word => if right { word_right(text, caret) } else { word_left(text, caret) }
-        .Line => if right { line_right(text, caret) } else { line_left(text, caret) }
+        .Line => if right { src_line_end(text, at) } else { src_line_start(text, at) }
+        .Grapheme => {
+            let b = std.bytes.of_str(text)
+            ui.edit_step(b.view_of(), 0u64, n, at, right, .Grapheme)
+        }
+        .Word => {
+            let b = std.bytes.of_str(text)
+            ui.edit_step(b.view_of(), 0u64, n, at, right, .Word)
+        }
     }
 }
 
+// Start byte of the grapheme cluster before `at` (0 at the start).
+pub fn prev_char(text: str, at: u64) -> u64 { move_caret(text, at, .Grapheme, false) }
+
+// Start byte of the cluster after the one at `at` (len at the end).
+pub fn next_char(text: str, at: u64) -> u64 { move_caret(text, at, .Grapheme, true) }
+
+pub fn word_left(text: str, at: u64) -> u64 { move_caret(text, at, .Word, false) }
+
+pub fn word_right(text: str, at: u64) -> u64 { move_caret(text, at, .Word, true) }
+
+pub fn line_left(text: str, at: u64) -> u64 { move_caret(text, at, .Line, false) }
+
+pub fn line_right(text: str, at: u64) -> u64 { move_caret(text, at, .Line, true) }
+
 // Byte range removed by a Delete/Backspace chord and the caret afterwards.
 // A non-empty selection is removed as-is; otherwise the range spans one
-// grapheme, word or line in the requested direction.
+// grapheme cluster, word or line in the requested direction.
 pub fn delete_span(text: str, sel: ui.doc.Selection, unit: ui.CaretUnit, right: bool) -> (u64, u64, u64) {
     let (lo, hi) = norm_sel(sel)
     if lo != hi { return (lo, hi, lo) }

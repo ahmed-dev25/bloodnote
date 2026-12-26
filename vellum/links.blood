@@ -26,43 +26,59 @@ fn is_embed_at(text: str, link_start: u64) -> bool {
     link_start > 0u64 && text.byte(link_start - 1u64) == 33u8
 }
 
-// Resolve an already-normalised, ASCII-lowercased link target against precomputed
-// lowercase keys. Same Tier-1 rule as resolve_short_path (exact wins, then shortest
-// suffix on a "/" boundary, lexicographic tie-break) but without rebuilding lowercase
-// copies of every key for every link, which kept 10k-note vaults quadratic.
-fn resolve_low(low_needle: str, keys: [str], low_keys: [str]) -> Option<str> {
+// Resolve an already-normalised, ASCII-lowercased link target against lookup
+// tables built once per vault: `exact` maps a lowercase key to itself, and
+// `by_name` maps a lowercase file name (last path segment) to the best key with
+// that name (shortest path, then lexicographic). Tier-1 rule: exact match wins;
+// otherwise the shortest suffix on a "/" boundary; ties lexicographic. Links
+// without "/" resolve in O(1); qualified links scan only the same-named keys.
+fn pick_better(candidate: str, best: Option<str>, best_len: u64, low_key: str, best_low: str) -> bool {
+    if best is .None { return true }
+    if low_key == best_low { return false }
+    if candidate.len() < best_len { return true }
+    if candidate.len() == best_len && low_key < best_low { return true }
+    false
+}
+
+fn resolve_with(target: str, keys: [str], low_keys: [str], exact: std.Map<str, str>, by_name: std.Map<str, str>) -> Option<str> fails { std.Malformed } {
+    let low_needle = ascii_lower(normalize_key(target)?)?
+    if low_needle.is_empty() { return .None }
+    if exact.contains(low_needle.clone()) {
+        return .Some(exact.get(low_needle.clone()) ?? "".clone())
+    }
+    // file name part of the target
+    let slash = 0u64
+    let k = 0u64
+    let has_slash = false
+    while k < low_needle.len() {
+        if low_needle.byte(k) == 47u8 {
+            slash = k
+            has_slash = true
+        }
+        k += 1u64
+    }
+    let name = if has_slash { low_needle[slash + 1u64..low_needle.len()].clone() } else { low_needle.clone() }
+    if name.is_empty() { return .None }
+    if !by_name.contains(name.clone()) { return .None }
+    let best_key = by_name.get(name.clone()) ?? "".clone()
+    if !has_slash { return .Some(best_key) }
+    // qualified target: the best candidate must end with "/" + target on a boundary
+    if best_key.len() > low_needle.len() && best_key.ends_with(low_needle.clone()) && best_key.byte(best_key.len() - low_needle.len() - 1u64) == 47u8 {
+        return .Some(best_key)
+    }
+    // a shorter same-named key beat the suffix match; scan same-named keys for the best suffix match
     let best: Option<str> = .None
     let best_low = "".clone()
     let best_len = 0u64
-    let found = false
     let i = 0u64
     while i < keys.len() {
-        let low_key = low_keys[i]
         let key = keys[i]
-        let exact = low_key == low_needle
-        let suffix = !exact &&
-            low_key.len() >= low_needle.len() + 1u64 &&
-            low_key.ends_with(low_needle) &&
-            low_key.byte(low_key.len() - low_needle.len() - 1u64) == 47u8
-        if exact || suffix {
-            let better = if !found {
-                true
-            } else if exact && best_low != low_needle {
-                true
-            } else if !exact && best_low == low_needle {
-                false
-            } else if key.len() < best_len {
-                true
-            } else if key.len() == best_len && low_key < best_low {
-                true
-            } else {
-                false
-            }
-            if better {
+        let low_key = low_keys[i]
+        if low_key.len() >= low_needle.len() + 1u64 && low_key.ends_with(low_needle.clone()) && low_key.byte(low_key.len() - low_needle.len() - 1u64) == 47u8 {
+            if pick_better(key, best, best_len, low_key, best_low) {
                 best = .Some(key.clone())
                 best_low = low_key.clone()
                 best_len = key.len()
-                found = true
             }
         }
         i += 1u64
@@ -73,10 +89,32 @@ fn resolve_low(low_needle: str, keys: [str], low_keys: [str]) -> Option<str> {
 pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
     let keys: Vec<str> = []
     let low_keys: Vec<str> = []
+    let exact = std.Map.new<str, str>()
+    let by_name = std.Map.new<str, str>()
     let n = 0u64
     while n < notes.len() {
-        keys.push(notes[n].key.clone())
-        low_keys.push(ascii_lower(notes[n].key)?)
+        let key = notes[n].key.clone()
+        let low = ascii_lower(key.clone())?
+        keys.push(key.clone())
+        low_keys.push(low.clone())
+        exact.insert(low.clone(), key.clone())
+        let s = 0u64
+        let sl = 0u64
+        let j = 0u64
+        while j < low.len() {
+            if low.byte(j) == 47u8 { sl = j; s = 1u64 }
+            j += 1u64
+        }
+        let name = if s == 1u64 { low[sl + 1u64..low.len()].clone() } else { low.clone() }
+        if !by_name.contains(name.clone()) {
+            by_name.insert(name, key.clone())
+        } else {
+            let prev = by_name.get(name.clone()) ?? "".clone()
+            let prev_low = ascii_lower(prev.clone())?
+            if key.len() < prev.len() || (key.len() == prev.len() && low < prev_low) {
+                by_name.insert(name, key.clone())
+            }
+        }
         n += 1u64
     }
     let edges: Vec<LinkEdge> = []
@@ -89,8 +127,7 @@ pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
         while li < links.len() {
             let l = links[li]
             if !l.target.is_empty() {
-                let raw_low = ascii_lower(normalize_key(l.target)?)?
-                let resolved: Option<str> = if raw_low.is_empty() { Option<str>.None } else { resolve_low(raw_low, keys.view_of(), low_keys.view_of()) }
+                let resolved: Option<str> = resolve_with(l.target.clone(), keys.view_of(), low_keys.view_of(), exact, by_name)?
                 match resolved {
                     .Some(k) => edges.push(LinkEdge {
                         source: doc.key.clone(),

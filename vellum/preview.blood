@@ -19,6 +19,8 @@ pub enum BlockKind {
     Quote
     Code
     Rule
+    TableRow
+    Image
 }
 
 pub struct PreviewLine {
@@ -69,6 +71,47 @@ pub fn inline_plain(src: str) -> str {
 }
 
 // Number of leading '#' when the line is an ATX heading (`#`..`######` + space), else 0.
+// Text for an image embed line (`![[pic.png]]` / `![alt](path)`), or "" when not one.
+fn image_label(t: str) -> Option<str> {
+    if t.starts_with("![[") && t.ends_with("]]") && t.len() > 5u64 {
+        return .Some(wikilink_label(t[3u64..t.len() - 2u64].clone()))
+    }
+    if t.starts_with("![") && t.ends_with(")") {
+        let mid = try { t.find("](")? } catch { e => t.len() }
+        if mid < t.len() && mid >= 2u64 {
+            let alt = if mid > 2u64 { t[2u64..mid].trim().clone() } else { "".clone() }
+            if !alt.is_empty() { return .Some(alt) }
+            let url = t[mid + 2u64..t.len() - 1u64].trim().clone()
+            if !url.is_empty() { return .Some(url) }
+        }
+    }
+    .None
+}
+
+// Flattened cells of a GFM table row (`| a | b |` -> "a  │  b"), or "" for a
+// separator row (`|---|---|`) which is skipped in the preview.
+fn table_row_text(t: str) -> str {
+    let parts = t.split("|")
+    let cells: Vec<str> = []
+    let all_sep = true
+    let i = 0u64
+    while i < parts.len() {
+        let cell = parts[i].trim().clone()
+        if !cell.is_empty() {
+            cells.push(cell.clone())
+            let j = 0u64
+            while j < cell.len() {
+                let b = cell.byte(j)
+                if b != 45u8 && b != 58u8 { all_sep = false }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    if all_sep && cells.len() > 0u64 { return "".clone() }
+    std.text.join(cells, "  │  ")
+}
+
 fn heading_level(t: str) -> u64 {
     let n = 0u64
     while n < t.len() && n < 7u64 && t.byte(n) == 35u8 { n += 1u64 }
@@ -106,6 +149,13 @@ pub fn render_markdown(src: str, limit: u64) -> Vec<PreviewLine> {
             in_code = true
         } else if t.is_empty() {
             // blank lines only separate blocks in the source
+        } else if image_label(t.clone()) is .Some(label) {
+            out.push(PreviewLine { kind: .Image, text: inline_plain(label), line: base_line + i })
+        } else if t.starts_with("|") {
+            let row = table_row_text(t.clone())
+            if !row.is_empty() {
+                out.push(PreviewLine { kind: .TableRow, text: row, line: base_line + i })
+            }
         } else if heading_level(t) > 0u64 {
             let hl = heading_level(t)
             let kind = if hl == 1u64 { BlockKind.H1 } else if hl == 2u64 { BlockKind.H2 } else { BlockKind.H3 }
@@ -137,6 +187,8 @@ pub fn preview_text(line: PreviewLine) -> str {
         .Quote => std.text.join(["│  ", line.text.clone()], ""),
         .Rule => "────────────────────".clone(),
         .Code => std.text.join(["    ", line.text.clone()], ""),
+        .Image => std.text.join(["[image] ", line.text.clone()], ""),
+        .TableRow => line.text.clone(),
         .H1 => line.text.clone(),
         .H2 => line.text.clone(),
         .H3 => line.text.clone(),

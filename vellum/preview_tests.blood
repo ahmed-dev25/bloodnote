@@ -63,3 +63,21 @@ test "render_markdown property: bounded output, H1 stays first and alias text is
         true
     }
 }
+test "render_markdown handles GFM table rows and image embeds" {
+    let src = "Intro\n| Name | Value |\n|------|-------|\n| alpha | 1 |\n![[pic.png]]\n![diagram](img/d.png)\n![](img/raw.png)\nAfter"
+    let lines = render_markdown(src.clone(), 50u64)
+    assert lines.len() == 7u64
+    assert lines[0u64].kind is .Body && lines[0u64].text == "Intro"
+    assert lines[1u64].kind is .TableRow && lines[1u64].text == "Name  │  Value"
+    // the |---|---| separator row is skipped
+    assert lines[2u64].kind is .TableRow && lines[2u64].text == "alpha  │  1"
+    assert lines[3u64].kind is .Image && lines[3u64].text == "pic.png"
+    assert lines[4u64].kind is .Image && lines[4u64].text == "diagram"
+    assert lines[5u64].kind is .Image && lines[5u64].text == "img/raw.png"
+    assert lines[6u64].kind is .Body && lines[6u64].text == "After"
+    assert preview_text(lines[3u64]) == "[image] pic.png"
+    assert preview_text(lines[1u64]) == "Name  │  Value"
+    // "!" line without image syntax stays body text
+    let plain = render_markdown("hello! world".clone(), 10u64)
+    assert plain.len() == 1u64 && plain[0u64].kind is .Body
+}

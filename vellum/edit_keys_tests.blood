@@ -2,7 +2,7 @@ namespace vellum
 
 // Tests for the pure caret arithmetic used by the GUI's multiline editor.
 
-test "char stepping walks UTF-8 codepoints without splitting them" {
+test "char stepping walks UTF-8 codepoints and combining clusters without splitting them" {
     let s = "aé😀b"
     // bytes: a(1) é(2) 😀(4) b(1)
     assert s.len() == 8u64
@@ -16,8 +16,17 @@ test "char stepping walks UTF-8 codepoints without splitting them" {
     assert prev_char(s, 3u64) == 1u64
     assert prev_char(s, 1u64) == 0u64
     assert prev_char(s, 0u64) == 0u64
+    // "e" + combining acute (U+0301, 2 bytes) + "x": the combining mark stays with its base
+    let comb = std.text.join(["e", std.text.from_scalar(769u32), "x"], "")
+    assert comb.len() == 4u64
+    assert next_char(comb, 0u64) == 3u64
+    assert next_char(comb, 3u64) == 4u64
+    assert prev_char(comb, 4u64) == 3u64
+    assert prev_char(comb, 3u64) == 0u64
+    // backspace over the cluster removes the whole cluster
+    let (lo, hi, at) = delete_span(comb, ui.doc.Selection { anchor: 3u64, caret: 3u64 }, .Grapheme, false)
+    assert lo == 0u64 && hi == 3u64 && at == 0u64
 }
-
 test "word and line stepping" {
     let s = "one two  three\nfour\n"
     assert word_right(s, 0u64) == 3u64
@@ -61,17 +70,22 @@ test "move_caret and norm_sel" {
     assert lo == 2u64 && hi == 7u64
 }
 
-test "caret stepping property: right then left over ASCII returns to the start" {
+test "caret stepping property: cluster walk is reversible and word/line steps stay in bounds" {
     verify.property(.{ seed: 67u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
         let raw = t.utf8(16).replace("\r", " ").replace("\n", " ")
-        let at = raw.floor_char_boundary(raw.len() / 2u64)
-        let right = next_char(raw, at)
-        if right < at || right > raw.len() { return false }
-        if prev_char(raw, right) != at { return false }
-        let wl = word_left(raw, word_right(raw, at))
-        if wl > at { return false }
-        if line_right(raw, at) != raw.len() { return false }
-        if line_left(raw, at) != 0u64 { return false }
-        true
+        let cur = 0u64
+        let steps = 0u64
+        while cur < raw.len() && steps < 64u64 {
+            let nx = next_char(raw, cur)
+            if nx <= cur || nx > raw.len() { return false }
+            if prev_char(raw, nx) != cur { return false }
+            if next_char(raw, nx) < nx { return false }
+            if word_right(raw, cur) < cur || word_left(raw, cur) > cur { return false }
+            if line_right(raw, cur) != raw.len() { return false }
+            if line_left(raw, cur) != 0u64 { return false }
+            cur = nx
+            steps += 1u64
+        }
+        cur == raw.len()
     }
 }

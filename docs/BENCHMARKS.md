@@ -1,6 +1,6 @@
 # Benchmark Protocol — Vellum
 
-**No numbers are claimed until measured.** Fill this table from real runs on the target Windows PC in M7 and keep the raw JSON alongside it. Publish where Vellum *loses* — that's what makes the table credible.
+**No numbers are claimed until measured.** Comparator columns (Obsidian, solomd, Lokus) are still **TBD — not measured**; nothing is filled in from guesses. Publish where Vellum *loses* — that's what makes the table credible.
 
 ## Environment to record
 
@@ -13,31 +13,33 @@
 | Fixture | Shape |
 |---|---|
 | Small vault | 20 notes, 2 folders, 40 links |
-| Real vault | 2,000 notes, nested folders, frontmatter, `[[links]]`, local images |
+| Demo vault | `examples/demo-vault`, 7 notes (links, tasks, daily note) |
 | Large vault | **10,000 notes** in 100 folders, frontmatter, tags, 20,000 wikilinks, tasks (3.44 MB generated) |
 | Long note | 60,000 lines / 6.77 MB of Markdown |
 | Graph stress (v1.1) | 2,000 nodes / 12,000 edges |
 
 ## Measurements (median of 3 runs each)
 
-Only the Vellum CLI column has real measurements so far (below). Comparator columns and interactive UI metrics are still **TBD — not measured**, and nothing is filled in from guesses.
+Only Vellum has real measurements so far (below). Comparator columns and most interactive UI metrics are **TBD — not measured**, and nothing is filled in from guesses.
 
 | Metric | How to measure | Target | Vellum | Obsidian | solomd | Lokus |
 |---|---|---|---:|---:|---:|---:|
-| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.72 MB installer + ~7.9 MB binaries | TBD | TBD | TBD |
-| Idle RAM (2,000-note vault) | Working set after 60 s idle | 35–60 MB | TBD (63 MB on 7-note demo at 4 s) | TBD | TBD | TBD |
-| Cold start to interactive | Process start → first drawn frame | <150 ms | TBD | TBD | TBD | TBD |
-| Search 10,000 notes | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 7.1 s) | TBD | TBD | TBD |
+| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.74 MB installer + ~7.9 MB binaries | TBD | TBD | TBD |
+| Idle RAM (7-note demo vault) | Working set after 4 s | 35–60 MB | 63.3 MB | TBD | TBD | TBD |
+| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 69.8 MB | TBD | TBD | TBD |
+| Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 690 ms | TBD | TBD | TBD |
+| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,682 ms | TBD | TBD | TBD |
+| Search 10,000 notes (interactive) | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 2,461 ms) | TBD | TBD | TBD |
 | Full frame (sidebar+editor+backlinks) | frame timer | <1 ms | TBD | TBD | TBD | TBD |
 | Scroll frame, 60,000-line note | frame timer | <1 ms | TBD | TBD | TBD | TBD |
 | Command palette open + filter 5,000 | Input → frame | <1 ms | TBD | TBD | TBD | TBD |
-| CLI `read` one note (incl. process start) | fresh `vellum.com read` | — | 29.0 ms | n/a | n/a | n/a |
-| CLI `files` scan (10,000 notes) | fresh `vellum.com files` | — | 253.3 ms | n/a | n/a | n/a |
-| CLI `backlinks` (10,000 notes) | fresh `vellum.com backlinks` | — | 4,891 ms | n/a | n/a | n/a |
-| CLI `tasks` (10,000 notes) | fresh `vellum.com tasks` | — | 2,798 ms | n/a | n/a | n/a |
-| CLI `search` FTS5 (10,000 notes) | fresh `vellum.com search` | — | 7,149 ms | n/a | n/a | n/a |
-| CLI `read` 60,000-line / 6.77 MB note | fresh `vellum.com read` | — | 305.9 ms | n/a | n/a | n/a |
-| CLI `search` 60,000-line / 6.77 MB note | fresh `vellum.com search` | — | 732.7 ms | n/a | n/a | n/a |
+| CLI `read` one note (incl. process start) | fresh `vellum.com read` | — | 24.4 ms | n/a | n/a | n/a |
+| CLI `files` scan (10,000 notes) | fresh `vellum.com files` | — | 224.4 ms | n/a | n/a | n/a |
+| CLI `backlinks` (10,000 notes) | fresh `vellum.com backlinks` | — | 1,521.8 ms | n/a | n/a | n/a |
+| CLI `tasks` (10,000 notes) | fresh `vellum.com tasks` | — | 1,487.1 ms | n/a | n/a | n/a |
+| CLI `search` FTS5 (10,000 notes) | fresh `vellum.com search` | — | 2,461.0 ms | n/a | n/a | n/a |
+| CLI `read` 60,000-line / 6.77 MB note | fresh `vellum.com read` | — | 301.6 ms | n/a | n/a | n/a |
+| CLI `search` 60,000-line / 6.77 MB note | fresh `vellum.com search` | — | 477.7 ms | n/a | n/a | n/a |
 
 ## Rules
 
@@ -60,25 +62,42 @@ Raw JSON: [`bench/results/vellum-cli-2026-12-26-DESKTOP-THNRTN1.json`](../bench/
 
 | Operation (fresh CLI process, includes startup + full scan/index) | Median ms | Runs ms |
 |---|---:|---|
-| `files` (10,000-note scan) | 253.3 | 253.28, 221.63, 256.3 |
-| `read` one note | 29.0 | 31.23, 28.98, 27.25 |
-| `backlinks` one note (scans + builds full link index of 10k notes) | 4,891.0 | 3882.35, 4998.76, 4890.97 |
-| `tasks` (all open tasks across 10k notes) | 2,798.1 | 2786.14, 2995.09, 2798.07 |
-| `search` FTS5 "project 4242" over 10k notes (rebuilds the in-memory index per call) | 7,148.5 | 7384.69, 7148.48, 7133.79 |
-| `read` 60,000-line / 6.77 MB note | 305.9 | 305.9, 323.74, 293.4 |
-| `search` 60,000-line / 6.77 MB note (`needle-59950`) | 732.7 | 823.11, 732.66, 667.83 |
+| `files` (10,000-note scan) | 224.4 | 231.91, 196.21, 224.42 |
+| `read` one note | 24.4 | 22.87, 25.66, 24.38 |
+| `backlinks` one note (scans + builds full link index of 10k notes) | 1,521.8 | 1521.79, 1551.05, 1513.51 |
+| `tasks` (all open tasks across 10k notes) | 1,487.1 | 1629.24, 1487.06, 1366.51 |
+| `search` FTS5 "project 4242" over 10k notes (rebuilds the in-memory index per call) | 2,461.0 | 2537.37, 2461.01, 2428.09 |
+| `read` 60,000-line / 6.77 MB note | 301.6 | 301.5, 312.98, 301.65 |
+| `search` 60,000-line / 6.77 MB note (`needle-59950`) | 477.7 | 477.74, 465.74, 490.68 |
 
-**First run vs. after the fix (same fixtures, same machine):** the first measurement with this harness recorded `backlinks` at **28,502 ms** and `search` at **81,419 ms** (with a 155 s outlier). Two hot spots were fixed before the numbers above were taken:
+**How these numbers got here (three measured rounds, same fixtures and machine):**
 
-- link resolution rebuilt an ASCII-lowercase copy of all 10k keys for every one of the 20k links (quadratic); `LinkIndex.build` now precomputes lowercase keys once and resolves against them (`links.blood`, `resolve_low`) — `backlinks` ~6× faster;
-- the FTS rebuild ran 20k autocommitting INSERTs; `sync_index` now inserts inside one `sql.tx` transaction with an insert-only `insert_note` — `search` ~11× faster.
+| Operation | Round 1 (first harness run) | Round 2 (transaction + lowercase-key cache) | Round 3 (lookup maps + FTS-only index) |
+|---|---:|---:|---:|
+| `backlinks` (10k notes) | 28,502 ms | 4,891 ms | **1,522 ms** |
+| `search` FTS5 (10k notes) | 81,419 ms (155 s outlier) | 7,149 ms | **2,461 ms** |
+| `tasks` (10k notes) | 2,646 ms | 2,798 ms | **1,487 ms** |
+
+- Round 2: link resolution rebuilt an ASCII-lowercase copy of all 10k keys for every one of the 20k links (quadratic); `LinkIndex.build` precomputed lowercase keys once. The FTS rebuild ran 20k autocommitting INSERTs; `sync_index` now inserts inside one `sql.tx`.
+- Round 3: `LinkIndex.build` now resolves links through `std.Map` lookup tables (exact lowercase key → key; file name → best key) so bare `[[Note]]` links are O(1) and qualified links scan only same-named keys; the separate `notes` table was dropped (FTS5 table is the single store, halving inserts). `tasks` got slightly faster as a side effect of run-to-run variance and fewer allocations.
 
 **Honest reading of these numbers:**
 
-- **Wins:** single-note reads are ~29 ms including process startup; a 6.8 MB / 60k-line note reads in ~306 ms and is searched in ~733 ms; a 10k-file directory scan is ~0.25 s.
-- **Still slow (real, not hidden):** `backlinks` (4.9 s), `tasks` (2.8 s) and `search` (7.1 s) over 10k notes are CLI one-shot paths that re-read every note and rebuild link resolution / an in-memory FTS index per invocation. They are **not** interactive-latency numbers and remain above the <10 ms interactive target in `SCOPE.md`; v1.1 work: a persistent on-disk FTS index, basename-keyed link resolution, and an incremental in-app index. Do not quote interactive latency from these CLI figures.
-- **GUI:** `dist\vellum.exe` launched on the 7-note demo vault measured **~63 MB working set** (`WorkingSet64` after 4 s), **1.61 MB** executable; `dist\vellum.com` is **6.28 MB**; `Vellum-0.1.0-setup.exe` is **2.72 MB**. Single-sample observations, not a distribution.
+- **Wins:** single-note reads are ~24 ms including process startup; a 6.8 MB / 60k-line note reads in ~302 ms and is searched in ~478 ms; a 10k-file directory scan is ~0.22 s; `backlinks`/`tasks`/`search` over 10k notes now take ~1.5–2.5 s instead of 28–81 s.
+- **Still not interactive-fast:** all three CLI paths still re-read every note and rebuild link/index structures per fresh process, which is ~35–60× slower than the <10 ms interactive search target in `SCOPE.md`. That target refers to the in-app interactive path, which is **not yet measured**; do not quote CLI figures as interactive latency. v1.1 work: a persistent on-disk FTS index, incremental in-app indexing.
+
+## Measured: 2026-12-26, Vellum GUI (manual PowerShell harness)
+
+**Method:** `Start-Process dist\vellum.exe "<vault>"`, polling `MainWindowHandle` every 5 ms for start-to-window; working set sampled from `WorkingSet64` 4 s after the window appears; window closed with `CloseMainWindow()`. 3 runs per vault; median shown. Fixtures: `examples/demo-vault` (7 notes) and `bench/fixtures/vault-10k` (10,000 notes, warm filesystem cache).
+
+| Metric | 7-note demo vault | 10,000-note vault |
+|---|---:|---:|
+| Start → visible window (`MainWindowHandle` non-zero) | 690 ms (751, 690, 637) | 1,682 ms (1682, 1675, 1717) |
+| Working set after 4 s | 63.3 MB (63.3, 63.3, 63.2) | 69.8 MB (69.9, 69.5, 69.9) |
+| Executable size | 1.64 MB (`vellum.exe`), 6.29 MB (`vellum.com`) | same |
+
+**Honest reading:** RAM is above the 35–60 MB target (≈63–70 MB with the UI framework loaded), and start-to-window is ~0.7 s on a small vault and ~1.7 s on 10k notes (above the 150 ms goal) because startup synchronously loads and parses every note before the first frame. Both are real losses recorded for v1.1 (lazy/background vault loading, incremental startup listing).
 
 ### Comparators (Obsidian, solomd, Lokus) — not yet measured
 
-No comparator rows are filled in. Measuring them needs the same fixtures opened in each app on the same machine and interactive timings (cold start, keystroke to results, scroll frame) captured by hand or with a screen-recording timer; that has not been done, so no numbers are claimed. When added, record versions, settings (e.g. Obsidian community plugins off, default theme), and publish losses as well as wins.
+No comparator rows are filled in. Measuring them needs the same fixtures opened in each app on the same machine and interactive timings (cold start, keystroke to results, scroll frame) captured by hand; those apps are not installed on the benchmark machine, so no numbers are claimed. When added, record versions, settings (e.g. Obsidian community plugins off, default theme), and publish losses as well as wins.

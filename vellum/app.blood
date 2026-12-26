@@ -44,6 +44,10 @@ pub enum Msg {
     UndoEdit,
     RedoEdit,
     ToggleTaskAt(u64),
+    ToggleTasks,
+    ToggleCapture,
+    CaptureChanged(str),
+    CaptureSubmit,
 }
 
 @derive(Eq)
@@ -77,6 +81,9 @@ pub struct AppState {
     pub split: bool = false
     pub preview: bool = false
     pub palette_open: bool = false
+    pub tasks_open: bool = false
+    pub capture_open: bool = false
+    pub capture_text: str = ""
     pub dark: bool = true,
 }
 
@@ -93,7 +100,9 @@ pub struct Gui {
     pub pending: Vec<PendingOp> = []
     pub refocus: bool = false
     pub last_recovery_ms: u64 = 0u64
-    pub data_dir: str = "",
+    pub data_dir: str = ""
+    pub stat_seen: Option<std.time.Timestamp> = .None
+    pub stat_len: u64 = 0u64,
 }
 
 // Full key path of the `v.editor` call in gui_draw:
@@ -104,6 +113,16 @@ pub fn body_field() -> ui.Id {
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
     std.sys.Clock.now() / 1000000u64
+}
+
+// Index of the first note whose key starts with `prefix` (e.g. "Daily/").
+pub fn index_of_prefix(notes: [NoteSummary], prefix: str) -> Option<u64> {
+    let i = 0u64
+    while i < notes.len() {
+        if notes[i].key.starts_with(prefix.clone()) { return .Some(i) }
+        i += 1u64
+    }
+    .None
 }
 
 pub fn index_of_key(notes: [NoteSummary], key: str) -> Option<u64> {
@@ -161,6 +180,7 @@ pub fn AppState.selected_title(s: AppState) -> str {
 pub fn switch_note(mut s: AppState, i: u64) {
     s.palette_open = false
     s.picker_open = false
+    s.tasks_open = false
     if s.notes.is_empty() {
         s.selected = 0u64
         s.body = "".clone()
@@ -198,6 +218,13 @@ pub fn apply(mut s: AppState, move msg: Msg) {
         .PickerUp => {}
         .PickerUse => {}
         .NewVaultHere => {}
+        .ToggleTasks => s.tasks_open = !s.tasks_open
+        .ToggleCapture => {
+            s.capture_open = !s.capture_open
+            s.capture_text = "".clone()
+        }
+        .CaptureChanged(t) => s.capture_text = t
+        .CaptureSubmit => {}
         .ClosePicker => s.picker_open = false
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
@@ -553,7 +580,7 @@ pub fn refresh_docs(mut g: Gui) -> bool needs { std.sys.Fs } {
 
 // ---- message handling (filesystem + pending editor ops) -------------------
 
-pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Clock } {
     let is_save = msg == .Save
     let is_open = msg == .OpenVault
     let is_new_vault = msg == .NewVaultHere
@@ -566,6 +593,33 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let is_dismiss = msg == .DismissRecovery
     let is_undo = msg == .UndoEdit
     let is_redo = msg == .RedoEdit
+    let is_capture = msg == .CaptureSubmit
+    let is_daily = msg == .OpenDaily
+    if is_daily && index_of_prefix(g.app.notes.view_of(), "Daily/".clone()) is .None {
+        if !g.app.vault_root.is_empty() && g.editor.text() != g.app.saved_text {
+            let _ = save_buffer(mut g)
+        }
+        let key = today_daily_key()
+        let made = try {
+            if !note_exists(g.app.vault_root.clone(), key.clone())? {
+                write_note(g.app.vault_root.clone(), key.clone(), std.text.join(["# ", today_string(), "\n\n"], ""))?
+            }
+            let _ = refresh_docs(mut g)
+            match index_of_key(g.app.notes.view_of(), key.clone()) {
+                .Some(ix) => switch_note(mut g.app, ix)
+                .None => {}
+            }
+            true
+        } catch { e => false }
+        if made {
+            g.app.status = std.text.join(["daily note ", key.clone(), " created"], "")
+            g.autosave = Autosave {}
+        } else {
+            g.app.status = "could not create daily note".clone()
+        }
+        take_jump(mut g)
+        return cmds
+    }
     let sel: Option<u64> = if msg is .Select(i) { .Some(i) } else { .None }
     let picked: Option<u64> = if msg is .PickerEnter(i) { .Some(i) } else { .None }
     let sug: Option<u64> = if msg is .CompleteSuggestion(i) { .Some(i) } else { .None }
@@ -576,6 +630,32 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     }
     apply(mut g.app, move msg)
 
+    if is_capture {
+        let text = g.app.capture_text.trim().clone()
+        g.app.capture_open = false
+        g.app.capture_text = "".clone()
+        if !text.is_empty() && !g.app.vault_root.is_empty() {
+            let ok = try { append_capture(g.app.vault_root.clone(), text.clone())?; true } catch { e => false }
+            if ok {
+                let was_inbox = g.app.selected_key() == "Inbox"
+                let _ = refresh_docs(mut g)
+                if was_inbox {
+                    match index_of_key(g.app.notes.view_of(), "Inbox".clone()) {
+                        .Some(ix) => switch_note(mut g.app, ix)
+                        .None => {}
+                    }
+                    take_jump(mut g)
+                    g.autosave = Autosave {}
+                }
+                g.app.status = "captured to Inbox".clone()
+            } else {
+                g.app.status = "capture failed".clone()
+            }
+        } else {
+            g.app.status = "nothing to capture".clone()
+        }
+        return cmds
+    }
     if is_save {
         if g.editor.text() != g.app.saved_text {
             let _ = save_buffer(mut g)
@@ -716,6 +796,16 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
 // Translates one host event into an edit on the focused EditorDoc. Returns
 // true when the event was consumed as editor input.
 pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    // IME composition committed: insert the composed text (EV_COMMIT with COMMIT_COMPOSED).
+    if e.kind == ui.engine.EV_COMMIT {
+        if (e.mods & ui.engine.COMMIT_COMPOSED) != 0u32 {
+            let composed = ui.field_ime_text(host, e)
+            if !composed.is_empty() {
+                let _ = EditorDoc.type_text(mut w, mut g.editor, composed)
+            }
+        }
+        return true
+    }
     if e.kind == ui.engine.EV_TEXT {
         let cp = e.b
         if cp < 32 || cp == 127 || cp > 0x10ffff { return true }
@@ -731,8 +821,22 @@ pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.Host
         .Pass => {
             match key {
                 ui.KeyIn.Enter => {
+                    // An open [[ link popup accepts its top suggestion on Enter.
+                    if g.suggestions.len() > 0u64 && !mods.shift {
+                        let _ = EditorDoc.complete_link(mut w, mut g.editor, g.suggestions[0u64].key.clone())
+                        g.refocus = true
+                        return true
+                    }
                     let _ = EditorDoc.type_text(mut w, mut g.editor, "\n".clone())
                     true
+                }
+                ui.KeyIn.Tab => {
+                    if g.suggestions.len() > 0u64 && !mods.shift {
+                        let _ = EditorDoc.complete_link(mut w, mut g.editor, g.suggestions[0u64].key.clone())
+                        g.refocus = true
+                        return true
+                    }
+                    false
                 }
                 ui.KeyIn.Space => {
                     if mods.cmd || mods.ctrl { return false }
@@ -786,6 +890,53 @@ pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.Host
     }
 }
 
+// Fast external-change probe: stats the open note file; true when its length or
+// modification time changed since the last probe (the 150 ms watcher calls this
+// and then rescan_vault, which reloads a clean buffer or keeps a dirty one).
+pub fn stat_changed(mut g: Gui) -> bool needs { std.sys.Fs } {
+    if g.app.vault_root.is_empty() { return false }
+    let key = g.app.selected_key()
+    if key.is_empty() { return false }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(note_path(g.app.vault_root.clone(), key.clone()))?) } catch { e => .None }
+    match st {
+        .Some(s) => {
+            let same = g.stat_seen is .Some(prev) && prev == s.modified && g.stat_len == s.len
+            if same { return false }
+            g.stat_seen = .Some(s.modified)
+            g.stat_len = s.len
+            true
+        }
+        .None => false,
+    }
+}
+
+// Mouse click-to-caret: the scene hit-tests pointer clicks on the editor field
+// and leaves the clicked byte offset in w.eph.caret / w.eph.selection; copy it
+// into the shared document and clear the scene overlay so its single-line key
+// handling never sees a stale multiline caret.
+pub fn absorb_click_caret<Msg>(mut w: ui.Scene<Msg>, mut g: Gui) {
+    let field = body_field()
+    match w.eph.selection {
+        .Some(sel) => {
+            if sel.field == field {
+                let _ = EditorDoc.set_selection(mut g.editor, sel.anchor.to_u64(), sel.head.to_u64())
+                w.eph.selection = .None
+                w.eph.caret = .None
+            }
+        }
+        .None => match w.eph.caret {
+            .Some(c) => {
+                if c.field == field {
+                    let at = c.at.to_u64()
+                    let _ = EditorDoc.set_selection(mut g.editor, at, at)
+                    w.eph.caret = .None
+                }
+            }
+            .None => {}
+        },
+    }
+}
+
 // ---- drawing --------------------------------------------------------------
 
 pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
@@ -814,6 +965,8 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .OpenDaily)
         v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .Save)
         v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { ctrl: true }, .TogglePreview)
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { ctrl: true }, .ToggleTasks)
+        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { ctrl: true, shift: true }, .ToggleCapture)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .ClosePalette)
 
         v.row("main", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
@@ -851,7 +1004,31 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     v.button("reload", "Reload note", .ReloadNote)
                     v.button("daily", "Daily note (Ctrl+D)", .OpenDaily)
                     v.button("next", "Next note", .NextNote)
-                    v.button("toggle_task", "Toggle task", .ToggleTaskAt(1000000u64))
+                    v.button("tasks", "Tasks (Ctrl+T)", .ToggleTasks)
+                    v.button("capture", "Capture (Ctrl+Shift+C)", .ToggleCapture)
+                }
+                if s.capture_open {
+                    v.row("capture_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
+                        v.field("capture_field", "Quick capture to Inbox", s.capture_text.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .CaptureChanged(q) })
+                        v.button("capture_submit", "Add to Inbox", .CaptureSubmit)
+                        v.button("capture_cancel", "Cancel", .ToggleCapture)
+                    }
+                }
+                if s.tasks_open {
+                    v.col("tasks_list", ui.Box { gap: 4.0, style: side }) { mut v =>
+                        let tasks = all_open_tasks(s.docs.view_of())
+                        v.text("tasks_label", "OPEN TASKS — ${std.text.show(tasks.len())}", muted)
+                        let ti = 0u64
+                        while ti < tasks.len() && ti < 10u64 {
+                            let row = tasks[ti]
+                            let label = "${row.key} · ${row.text}"
+                            v.button("task_${ti}", label, .Select(index_of_key(s.notes.view_of(), row.key.clone()) ?? 0u64))
+                            ti += 1u64
+                        }
+                        if tasks.is_empty() {
+                            v.text("tasks_empty", "No open tasks in this vault", ui.StyleId.none())
+                        }
+                    }
                 }
                 if s.palette_open {
                     v.field("search", "Search notes", s.query.clone(), ui.FieldSpec {}, |move q: str| -> Msg { .SearchChanged(q) })
@@ -902,6 +1079,8 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                         } else if line.kind is .H1 || line.kind is .H2 || line.kind is .H3 {
                             v.text("pv_${pi}", preview_text(line), heading)
                         } else if line.kind is .Quote || line.kind is .Code || line.kind is .Rule {
+                            v.text("pv_${pi}", preview_text(line), muted)
+                        } else if line.kind is .Image {
                             v.text("pv_${pi}", preview_text(line), muted)
                         } else {
                             v.text("pv_${pi}", preview_text(line), ui.StyleId.none())
@@ -991,7 +1170,9 @@ pub fn main() -> u8 {
         process_pending(mut w, mut g)
         g.refocus = false
         let last_rescan = now_ms()
+        let last_stat = now_ms()
         while !w.quit {
+            let was_editor = w.eph.focus == body_field()
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let z = 0u64
             while z < 32u64 {
@@ -1000,8 +1181,9 @@ pub fn main() -> u8 {
             }
             let still = sh.poll_inputs_with(16u64, mut into, mut w, mut g, ui.OutlineText {}, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             if !still { break }
-            // Feed the text/editing keys captured by this poll to the focused editor.
-            if w.eph.focus == body_field() {
+            // Feed the text/editing keys captured by this poll to the editor when it
+            // had focus before the poll (Tab in the scene may have moved button focus).
+            if was_editor {
                 let i = 0u64
                 while i < 32u64 {
                     let e = into[i]
@@ -1010,6 +1192,7 @@ pub fn main() -> u8 {
                     i += 1u64
                 }
             }
+            absorb_click_caret(mut w, mut g)
             process_pending(mut w, mut g)
             if g.refocus {
                 g.refocus = false
@@ -1020,14 +1203,23 @@ pub fn main() -> u8 {
             let now = now_ms()
             sync_turn(mut g, now)
             process_pending(mut w, mut g)
+            // Fast probe (150 ms): the open note file changed on disk?
+            if now >= last_stat + 150u64 {
+                last_stat = now
+                if stat_changed(mut g) {
+                    rescan_vault(mut g)
+                    process_pending(mut w, mut g)
+                }
+            }
+            // Full vault rescan (3 s) picks up adds/removes/edits in other notes.
             if now >= last_rescan + 3000u64 {
                 last_rescan = now
                 rescan_vault(mut g)
                 process_pending(mut w, mut g)
-                if g.refocus {
-                    g.refocus = false
-                    w.input_with(mut g, .Focus(body_field()), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
-                }
+            }
+            if g.refocus {
+                g.refocus = false
+                w.input_with(mut g, .Focus(body_field()), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             }
         }
         if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }

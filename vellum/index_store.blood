@@ -21,12 +21,11 @@ pub struct SearchHit {
 }
 
 pub fn init_schema() -> () needs { sql.Db } fails { sql.Error } {
-    sql.exec_script("CREATE TABLE IF NOT EXISTS notes(key TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL);
-CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(key, title, body, tokenize='unicode61');")?
+    sql.exec_script("CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(key, title, body, tokenize='unicode61');")?
 }
 
 pub fn count_notes() -> i64 needs { sql.Db } fails { sql.Error } {
-    let rows = sql.query_as<CountRow>("SELECT count(*) AS n FROM notes", [])?
+    let rows = sql.query_as<CountRow>("SELECT count(*) AS n FROM notes_fts", [])?
     rows[0u64].n
 }
 
@@ -59,9 +58,7 @@ pub fn fts_match_expr(q: Query) -> Option<str> fails { std.Malformed } {
 pub fn index_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
     let fm = Frontmatter.parse(text)
     let title = derived_title(Frontmatter.title(fm), key) ?? key
-    let _ = sql.exec("DELETE FROM notes WHERE key = ?", [sql.text(key)])?
     let _ = sql.exec("DELETE FROM notes_fts WHERE key = ?", [sql.text(key)])?
-    let _ = sql.exec("INSERT INTO notes(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
     let _ = sql.exec("INSERT INTO notes_fts(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
 }
 
@@ -69,17 +66,14 @@ pub fn index_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
 pub fn insert_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
     let fm = Frontmatter.parse(text)
     let title = derived_title(Frontmatter.title(fm), key) ?? key.clone()
-    let _ = sql.exec("INSERT INTO notes(key, title, body) VALUES(?, ?, ?)", [sql.text(key.clone()), sql.text(title.clone()), sql.text(text)])?
     let _ = sql.exec("INSERT INTO notes_fts(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
 }
 
 pub fn remove_note(key: str) needs { sql.Db } fails { sql.Error } {
-    let _ = sql.exec("DELETE FROM notes WHERE key = ?", [sql.text(key)])?
     let _ = sql.exec("DELETE FROM notes_fts WHERE key = ?", [sql.text(key)])?
 }
 
 pub fn clear_all() needs { sql.Db } fails { sql.Error } {
-    let _ = sql.exec("DELETE FROM notes", [])?
     let _ = sql.exec("DELETE FROM notes_fts", [])?
 }
 
@@ -95,7 +89,7 @@ pub fn search(raw: str, limit: u64) -> Vec<SearchHit> needs { sql.Db } fails { s
         .None => "".clone(),
     }
     let rows: Vec<NoteRow> = if term.is_empty() {
-        sql.query_as<NoteRow>("SELECT key, title, body FROM notes LIMIT ?", [sql.int(candidates.to_i64())])?
+        sql.query_as<NoteRow>("SELECT key, title, body FROM notes_fts LIMIT ?", [sql.int(candidates.to_i64())])?
     } else {
         sql.query_as<NoteRow>("SELECT key, title, body FROM notes_fts WHERE notes_fts MATCH ? LIMIT ?", [sql.text(term), sql.int(candidates.to_i64())])?
     }

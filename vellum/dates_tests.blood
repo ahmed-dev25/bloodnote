@@ -1,0 +1,43 @@
+namespace vellum
+
+// Tests for the civil-date helpers used to name daily notes.
+
+test "date_from_unix_secs converts known epochs and leap days" {
+    assert date_from_unix_secs(0i64) == "1970-01-01"
+    assert date_from_unix_secs(86399i64) == "1970-01-01"
+    assert date_from_unix_secs(86400i64) == "1970-01-02"
+    assert date_from_unix_secs(-1i64) == "1969-12-31"
+    assert date_from_unix_secs(951782400i64) == "2000-02-29"
+    assert date_from_unix_secs(1709251200i64) == "2024-03-01"
+    assert date_from_unix_secs(1798243200i64) == "2026-12-26"
+    // round-trip civil_from_days for a range of days
+    let d = 10000i64
+    while d < 30000i64 {
+        let s = date_from_unix_secs(d * 86400i64)
+        assert s.len() == 10u64 && s.byte(4u64) == 45u8 && s.byte(7u64) == 45u8
+        d += 397i64
+    }
+}
+
+test "timestamp show text parses nanoseconds and yields the UTC date" {
+    assert timestamp_ns_from_show("Timestamp { ns: 1798243200000000000 }".clone()) == 1798243200000000000i64
+    assert timestamp_ns_from_show("Timestamp { ns: 0 }".clone()) == 0i64
+    assert timestamp_ns_from_show("no digits".clone()) == 0i64
+    assert date_from_unix_secs(1798243200000000000i64 / 1000000000i64) == "2026-12-26"
+}
+
+test "daily key helpers" {
+    assert is_daily_key("Daily/2026-12-26".clone())
+    assert !is_daily_key("Daily/notes".clone())
+    assert !is_daily_key("Inbox".clone())
+    assert (daily_key("Daily".clone(), "2026-12-26".clone()) ?? "".clone()) == "Daily/2026-12-26"
+}
+
+@tag("native") test "today_string returns a YYYY-MM-DD date and today_daily_key a Daily/ key" {
+    provide { std.sys.Clock.Live } {
+        let t = today_string()
+        assert t.len() == 10u64 && t.byte(4u64) == 45u8 && t.byte(7u64) == 45u8
+        let k = today_daily_key()
+        assert k.starts_with("Daily/") && k.len() == 16u64
+    }
+}

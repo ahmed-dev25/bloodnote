@@ -1,0 +1,166 @@
+namespace vellum
+
+// Tests for the second wave of GUI features: mouse click-to-caret, Enter/Tab
+// accepting the [[ suggestion, daily-note auto-create, quick capture to Inbox,
+// tasks overlay state and the fast stat-based external-change probe.
+
+priv fn ft_draw(g: Gui, mut v: ui.View<Msg>) {
+    gui_draw(g, mut v)
+}
+
+@tag("native") test "Enter and Tab accept the top wikilink suggestion instead of inserting newline or moving focus" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        write_note("v", "Welcome", "See [[Kic".clone())?
+        write_note("v", "Kickoff", "target".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        w.input_with(mut g, .Focus(body_field()), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = EditorDoc.set_selection(mut g.editor, 9u64, 9u64)
+        sync_turn(mut g, 1000u64)
+        assert g.suggestions.len() == 1u64 && g.suggestions[0u64].key == "Kickoff"
+        // Enter completes the link instead of inserting a newline
+        let enter = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 13, b: 0, t_ns: 2u64 }
+        assert editor_key(mut w, mut g, 0u64, enter)
+        assert g.editor.text() == "See [[Kickoff]]"
+        // undo brings the fragment back; the popup is recomputed and Tab completes it
+        let _ = EditorDoc.undo(mut w, mut g.editor)
+        sync_turn(mut g, 1100u64)
+        assert g.editor.text() == "See [[Kic" && g.suggestions.len() == 1u64
+        let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 9, b: 0, t_ns: 3u64 }
+        assert editor_key(mut w, mut g, 0u64, tab)
+        assert g.editor.text() == "See [[Kickoff]]"
+        assert g.refocus
+        // with no open link, Enter inserts a newline as usual
+        sync_turn(mut g, 1200u64)
+        assert g.suggestions.len() == 0u64
+        let _ = editor_key(mut w, mut g, 0u64, enter)
+        assert g.editor.text() == "See [[Kickoff]]\n"
+    }
+}
+
+@tag("native") test "Ctrl+D creates today's daily note when the vault has none and opens it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "inbox".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .OpenDaily, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let key = today_daily_key()
+        assert g.app.selected_key() == key
+        assert g.app.notes.len() == 2u64
+        assert g.editor.text() == std.text.join(["# ", today_string(), "\n\n"], "")
+        assert read_note("v", key.clone())? == g.editor.text()
+        assert g.app.status == std.text.join(["daily note ", key.clone(), " created"], "")
+        // a second Ctrl+D just opens the existing daily note
+        let _ = ui.dispatch_with(mut w, mut g, .Select(0u64), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let _ = ui.dispatch_with(mut w, mut g, .OpenDaily, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == key
+        assert g.app.notes.len() == 2u64
+    }
+}
+
+@tag("native") test "quick capture appends a task line to Inbox and reflects it in an open Inbox buffer" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "# Inbox\n\n".clone())?
+        write_note("v", "Other", "other".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        // select Inbox explicitly (MemFs listing order is not guaranteed)
+        let ix = index_of_key(g.app.notes.view_of(), "Inbox".clone()) ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(ix), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleCapture, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.capture_open
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureChanged("buy milk".clone()), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.capture_text == "buy milk"
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert !g.app.capture_open && g.app.capture_text.is_empty()
+        assert g.app.status == "captured to Inbox"
+        assert read_note("v", "Inbox")? == "# Inbox\n\n- buy milk\n"
+        // the open Inbox buffer now contains the captured line and is clean
+        assert g.editor.text() == "# Inbox\n\n- buy milk\n"
+        assert g.app.saved_text == g.editor.text()
+        // empty capture is refused without touching the file
+        let _ = ui.dispatch_with(mut w, mut g, .CaptureSubmit, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.status == "nothing to capture"
+        assert read_note("v", "Inbox")? == "# Inbox\n\n- buy milk\n"
+    }
+}
+
+@tag("native") test "tasks overlay state lists open tasks and clicking one jumps to its note" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "- [ ] open alpha task\n- [x] done\n".clone())?
+        write_note("v", "Beta", "- [ ] open beta task\n".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTasks, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.tasks_open
+        let tasks = all_open_tasks(g.app.docs.view_of())
+        assert tasks.len() == 2u64
+        // render with the tasks overlay open
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        // select the other note from the task list
+        let target = if g.app.selected_key() == "Alpha" { "Beta" } else { "Alpha" }
+        let ix = index_of_key(g.app.notes.view_of(), target.clone()) ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(ix), ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == target
+        assert !g.app.tasks_open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTasks, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.tasks_open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTasks, ft_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.tasks_open
+    }
+}
+
+@tag("native") test "stat probe detects external edits and reloads a clean buffer within one probe" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "v1".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, ft_draw)
+        // first probe records the current stat
+        assert stat_changed(mut g)
+        assert !stat_changed(mut g)
+        // external edit changes the file length -> probe fires, rescan reloads the clean buffer
+        write_note("v", "Note", "v2 external".clone())?
+        assert stat_changed(mut g)
+        assert !stat_changed(mut g)
+        rescan_vault(mut g)
+        process_pending(mut w, mut g)
+        assert g.editor.text() == "v2 external"
+        assert g.app.status == "reloaded from disk"
+        sync_turn(mut g, 1000u64)
+        assert !g.app.dirty
+    }
+}

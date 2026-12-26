@@ -15,6 +15,15 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
   - sidebar of real notes, **+ New note**, backlinks pane (`Ctrl+\`), `Ctrl+D` daily-note jump, dark/light theme;
   - command palette (`Ctrl+P`) with live search, vault path, Open vault, New vault / New vault here, persisted recent vaults (`%LOCALAPPDATA%\Vellum\recent.txt`) and an in-app folder browser (`picker.blood`);
   - external-change rescan every 3 s (clean buffers reload from disk, dirty buffers are kept with a status note), Reload note button.
+- **Follow-up editor/GUI wave**:
+  - UAX#29 grapheme-cluster and word stepping delegated to `ui.edit_step` (combining marks stay with their base; Backspace removes a whole cluster); Home/End move to source-line edges.
+  - IME: composed commit text (`EV_COMMIT` + `COMMIT_COMPOSED`) is inserted into the shared document via `ui.field_ime_text`.
+  - `[[` popup: Enter/Tab accept the top ranked suggestion; click still works.
+  - Markdown preview reads GFM table rows (separator rows skipped) and image embeds (`![[pic.png]]` / `![alt](url)` shown as `[image] name`).
+  - `Ctrl+D` auto-creates today's `Daily/YYYY-MM-DD.md` when the vault has none (`dates.blood`: civil-date conversion + `today_string()`).
+  - Tasks overlay (`Ctrl+T`) listing open tasks across the vault with jump-to-note; quick capture (`Ctrl+Shift+C`) appending to `Inbox`; both tested in `app_features_tests.blood`.
+  - External changes: 150 ms stat probe of the open note (size + mtime) in addition to the 3 s full-vault rescan.
+  - CLI performance round 3: link resolution via `std.Map` lookup tables, FTS-only index store (no separate `notes` table): `backlinks` 4.9 s to 1.52 s and `search` 7.1 s to 2.46 s on 10,000 notes; GUI measured at 690 ms (demo) / 1.68 s (10k vault) start-to-window and 63 to 70 MB working set.
 - **Editor model (`editor_doc.blood`)**: `EditorDoc` over `ui.SharedDocument` + `v.editor`, single-writer edits through `ui.Scene.edit_document`, read-only mirror for persistence, insert/replace/type/delete/set_text, undo/redo, selection helpers.
 - **Autosave model (`autosave.blood`)**: deterministic debounce state machine with property tests.
 - **Preview renderer (`preview.blood`)**: pure Markdown block reader + inline flattening (wikilinks, aliases, links, bold/strike/code) with tests and a `pkg/verify` property.
@@ -26,8 +35,8 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
 
 ### Known limitations
 
-- Editor: no mouse click-to-caret, no IME composition for the multiline editor, codepoint (not UAX#29 cluster) stepping, no in-editor inline WYSIWYG styling/tables/images, `[[` suggestions are accepted by click (not Tab/Enter).
-- Daily notes / tasks: GUI `Ctrl+D` opens an existing `Daily/` note (no auto-create or dedicated Tasks/Inbox/quick-capture screen yet).
-- External changes use a 3 s rescan instead of a ~100 ms filesystem watcher.
-- CLI `backlinks`/`tasks`/`search` over 10,000 notes are still slow per fresh process; comparator benchmarks (Obsidian, solomd, Lokus) and interactive UI timings are not measured.
+- Editor: no mouse click-to-caret inside the multiline editor (the ui engine hit-tests single-line fields only), no preedit composition display inside the editor, no in-editor inline WYSIWYG styling (preview flattens bold/strike/code; tables and images render as text rows/labels, not laid-out tables or pixels).
+- Daily notes / tasks: daily notes always go to `Daily/`; the tasks overlay shows all open tasks without Inbox/Today/All filter tabs.
+- External changes use a 150 ms stat probe of the open note plus a 3 s full-vault rescan (no OS filesystem watcher).
+- CLI `backlinks`/`tasks`/`search` over 10,000 notes still rebuild per fresh process (1.5 to 2.5 s); GUI start-to-window (690 ms demo / 1.68 s on 10k notes) and RAM (63 to 70 MB) miss their targets; comparator benchmarks (Obsidian, solomd, Lokus) and in-app frame timings are not measured.
 - Installer has not been tried on a clean Windows profile or built in CI yet; releases are unsigned development builds until SignPath Foundation signing is configured; GitHub repo/remote, release, awesome-list PRs and launch post are deferred to the maintainer.
