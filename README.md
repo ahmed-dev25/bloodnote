@@ -56,6 +56,25 @@ vellum/
 2. Install the toolchain as described in **M0**.
 3. Work through milestones in order; do not skip verification steps or publish invented benchmarks.
 
+## Try it
+
+```powershell
+# CLI against the bundled demo vault (7 notes, links, tasks, daily note)
+.\dist\vellum.com files examples\demo-vault
+.\dist\vellum.com search examples\demo-vault launch
+.\dist\vellum.com backlinks examples\demo-vault Kickoff
+.\dist\vellum.com tasks examples\demo-vault 2026-12-26
+.\dist\vellum.com daily examples\demo-vault 2026-12-26
+
+# MCP server over stdio for coding agents (no network capability)
+.\dist\vellum.com mcp examples\demo-vault
+
+# Native GUI window (currently a shell on sample data; real vault binding is the last code milestone)
+.\dist\vellum.exe
+```
+
+Binaries are built by `pwsh -File scripts/build.ps1` into `dist\` (`vellum.exe`, `vellum.com`).
+
 ## Testing
 
 ```powershell
