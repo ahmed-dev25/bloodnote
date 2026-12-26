@@ -70,7 +70,7 @@ priv fn ed_on(mut _d: EditorDoc, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.
     let sh = ui.Window.headless(.Dark)
     let _ = w.step_with(d, mut sh, ui.OutlineText {}, ed_draw)
     w.input_with(mut d, .Focus(ui.key("body")), ed_draw, ed_on)
-    assert d.book.position(d.pane, d.rev(), ui.doc.Selection { anchor: 9u64, caret: 9u64 }, 0.0)
+    assert EditorDoc.set_selection(mut d, 9u64, 9u64)
     let keys = ["Projects/Kickoff", "Reading", "Inbox"]
     let sug = d.completions(keys, 10u64)?
     assert sug.len() == 1u64 && sug[0u64].key == "Projects/Kickoff"

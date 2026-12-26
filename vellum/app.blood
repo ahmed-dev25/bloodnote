@@ -87,6 +87,7 @@ pub enum Msg {
     SaveCurrentSearch,
     RunSavedSearch(u64),
     DeleteSavedSearch(u64),
+    Noop,
 }
 
 @derive(Eq)
@@ -203,7 +204,19 @@ pub struct Gui {
     pub folder_focus: bool = false
     pub md_links: Vec<OutLink> = []
     pub md_links_dirty: bool = true
-    pub last_md_links_ms: u64 = 0u64,
+    pub last_md_links_ms: u64 = 0u64
+    pub last_preview_ms: u64 = 0u64
+    pub ed_rows: Vec<EdRow> = []
+    pub ed_rows_rev: u64 = 9223372036854775808u64
+    pub ed_rows_cols: u64 = 0u64
+    pub ed_scroll: u64 = 0u64
+    pub ed_rect: ui.Rect = ui.Rect.zero()
+    pub ed_char_w: f32 = ED_CHAR_W
+    pub ed_focused: bool = false
+    pub ed_drag: bool = false
+    pub ed_drag_anchor: u64 = 0u64
+    pub ed_last_click_ns: u64 = 0u64
+    pub ed_last_click_off: u64 = 0u64,
 }
 
 // One decoded preview image (BMP): uploaded texture id and display size in points.
@@ -303,6 +316,100 @@ pub fn refocus_target(g: Gui) -> ui.Id {
     if g.app.rename_open && g.rename_focus { return rename_field() }
     if g.app.folder_open && g.folder_focus { return folder_field() }
     body_field()
+}
+
+// ---- custom virtualized live-preview editor geometry ----------------------
+
+pub fn ed_wrap_cols(g: Gui) -> u64 {
+    let w = g.ed_rect.w
+    let inner = if w > 80.0 { w - 2.0 * ED_PAD_X - 4.0 } else { 620.0 }
+    cols_for_width(inner, g.ed_char_w)
+}
+
+pub fn ed_visible_rows(g: Gui) -> u64 {
+    let h = g.ed_rect.h
+    let inner = if h > 60.0 { h - 2.0 * ED_PAD_Y } else { 470.0 }
+    let r = (inner / ED_LINE_H).to_u64()
+    if r < 4u64 { 4u64 } else { r }
+}
+
+// Raw pointer events over the custom editor: click/drag selection, double-click
+// word selection, wheel scrolling. Coordinates are window points * 16.
+pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostEvent) -> bool needs { std.sys.Clock } {
+    if e.kind != ui.engine.EV_DOWN && e.kind != ui.engine.EV_MOVE && e.kind != ui.engine.EV_UP && e.kind != ui.engine.EV_SCROLL { return false }
+    let rect = g.ed_rect
+    if !(rect.w > 1.0 && rect.h > 1.0) { return false }
+    if g.ed_rows.is_empty() { return false }
+    let x = e.a.to_f32() / 16.0
+    let y = e.b.to_f32() / 16.0
+    let lx = x - rect.x
+    let ly = y - rect.y
+    if e.kind == ui.engine.EV_MOVE {
+        if !g.ed_drag { return false }
+        let caret_row = rows_row_for(g.ed_rows.view_of(), g.editor.selection().caret)
+        let off = hit_offset(g.ed_rows.view_of(), g.editor.text(), caret_row, lx, ly, g.ed_scroll, g.ed_char_w, ED_LINE_H, ED_PAD_X, ED_PAD_Y)
+        let _ = EditorDoc.set_selection(mut g.editor, g.ed_drag_anchor, off)
+        let vis = ed_visible_rows(g)
+        let max_scroll = if g.ed_rows.len() > vis { g.ed_rows.len() - vis } else { 0u64 }
+        if ly < ED_PAD_Y && g.ed_scroll > 0u64 { g.ed_scroll -= 1u64 }
+        if ly > rect.h - ED_PAD_Y && g.ed_scroll < max_scroll { g.ed_scroll += 1u64 }
+        return true
+    }
+    let inside = x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h
+    if e.kind == ui.engine.EV_DOWN {
+        if !inside { return false }
+        let button = (e.mods >> 16u32) & 3u32
+        if button != 0u32 { return false }
+        let mods = ui.engine.mac_mods(e.mods)
+        let sel = g.editor.selection()
+        let caret_row = rows_row_for(g.ed_rows.view_of(), sel.caret)
+        let off = hit_offset(g.ed_rows.view_of(), g.editor.text(), caret_row, lx, ly, g.ed_scroll, g.ed_char_w, ED_LINE_H, ED_PAD_X, ED_PAD_Y)
+        let now = std.sys.Clock.now()
+        let near = std.f32.abs(off.to_f32() - g.ed_last_click_off.to_f32()) < 4.0
+        let dbl = g.ed_last_click_ns > 0u64 && now > g.ed_last_click_ns && now - g.ed_last_click_ns < 400000000u64 && near
+        if dbl {
+            g.ed_last_click_ns = 0u64
+        } else {
+            g.ed_last_click_ns = now
+        }
+        g.ed_last_click_off = off
+        let anchor = if mods.shift { sel.anchor } else { off }
+        if dbl {
+            let (lo, hi) = word_span(g.editor.text(), off)
+            if hi > lo {
+                let _ = EditorDoc.set_selection(mut g.editor, lo, hi)
+                g.ed_drag_anchor = lo
+            } else {
+                let _ = EditorDoc.set_selection(mut g.editor, anchor, off)
+                g.ed_drag_anchor = anchor
+            }
+        } else {
+            let _ = EditorDoc.set_selection(mut g.editor, anchor, off)
+            g.ed_drag_anchor = anchor
+        }
+        g.ed_drag = true
+        g.ed_focused = true
+        g.refocus = true
+        return true
+    }
+    if e.kind == ui.engine.EV_UP {
+        if g.ed_drag {
+            g.ed_drag = false
+            return true
+        }
+        return false
+    }
+    // EV_SCROLL: +b is content motion down, which moves the viewport up.
+    if !inside && !g.ed_focused { return false }
+    let dy = e.b.to_f32() / 16.0
+    if dy == 0.0 { return false }
+    let mut_d = (dy / ED_LINE_H).to_i64()
+    if mut_d == 0i64 { mut_d = if dy > 0.0 { 1i64 } else { -1i64 } }
+    let vis = ed_visible_rows(g)
+    let max_scroll = if g.ed_rows.len() > vis { g.ed_rows.len() - vis } else { 0u64 }
+    let ns = g.ed_scroll.to_i64() - mut_d
+    g.ed_scroll = if ns < 0i64 { 0u64 } else if ns > max_scroll.to_i64() { max_scroll } else { ns.to_u64() }
+    true
 }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
@@ -648,6 +755,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                 s.saved_searches = remove_saved_search(s.saved_searches.view_of(), nm)
             }
         }
+        .Noop => {}
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
             if !s.notes.is_empty() { switch_note(mut s, (s.selected + 1u64) % s.notes.len()) }
@@ -918,12 +1026,16 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     if g.app.dirty && g.autosave.tick(now) {
         let _ = save_buffer(mut g)
     }
-    if !g.preview_ready || g.preview_rev != g.editor.rev() {
+    // Preview + outline are rebuilt on note switch immediately, and while typing
+    // they are debounced (~120 ms) so a long note stays responsive with preview on.
+    let rev_now = g.editor.rev()
+    if !g.preview_ready || (g.preview_rev != rev_now && now >= g.last_preview_ms + 120u64) {
         g.preview = render_markdown(cur.clone(), 400u64)
         g.outline_cache = outline(cur.clone())
         g.md_links_dirty = true
-        g.preview_rev = g.editor.rev()
+        g.preview_rev = rev_now
         g.preview_ready = true
+        g.last_preview_ms = now
     }
     // Standard Markdown links `[label](Note.md#H)` for LINKS IN THIS NOTE are
     // parsed on a short debounce (only while preview is open), never per frame.
@@ -972,7 +1084,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     g.today = today_string()
     // Palette / quick-switch hit cache: recomputed only when the query, the mode
     // or the vault contents change (never rescans all docs per frame).
-    if g.hits_dirty || g.hits_query != g.app.query || g.hits_mode != g.app.palette_mode {
+    if g.app.palette_open && (g.hits_dirty || g.hits_query != g.app.query || g.hits_mode != g.app.palette_mode) {
         g.hits_query = g.app.query.clone()
         g.hits_mode = g.app.palette_mode
         g.hits_dirty = false
@@ -988,6 +1100,24 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
         } else {
             g.hits = search_doc_hits(g.app.docs.view_of(), g.app.query.clone(), 8u64) ?? []
         }
+    }
+    // Custom live-preview editor layout: soft-wrapped rows are rebuilt when the
+    // text revision or wrap width changes; only visible rows are ever drawn.
+    let ed_cols = ed_wrap_cols(g)
+    if g.ed_rows_rev != g.editor.rev() || g.ed_rows_cols != ed_cols || g.ed_rows.is_empty() {
+        g.ed_rows = rows_build(cur.clone(), ed_cols)
+        g.ed_rows_rev = g.editor.rev()
+        g.ed_rows_cols = ed_cols
+    }
+    let ed_caret = g.editor.selection().caret
+    let ed_vis = ed_visible_rows(g)
+    let ed_total = g.ed_rows.len()
+    let ed_max = if ed_total > ed_vis { ed_total - ed_vis } else { 0u64 }
+    if g.ed_scroll > ed_max { g.ed_scroll = ed_max }
+    if ed_total > 0u64 {
+        let cr = rows_row_for(g.ed_rows.view_of(), ed_caret)
+        if cr < g.ed_scroll { g.ed_scroll = cr }
+        if cr >= g.ed_scroll + ed_vis { g.ed_scroll = cr - ed_vis + 1u64 }
     }
 }
 
@@ -2070,6 +2200,20 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     let heading = v.style(ui.Style { color: .Some(t.text) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let count = s.notes.len()
+    // Custom live-preview editor styles (monospace grid so caret/selection math
+    // matches glyph positions exactly).
+    let mono = ui.Font.sized(13.0, ui.FACE_MONO)
+    let accent = if s.dark { ui.Color.srgb(122u8, 162u8, 247u8, 1.0) } else { ui.Color.srgb(37u8, 99u8, 235u8, 1.0) }
+    let sel_ink = if s.dark { ui.Color.srgb(88u8, 132u8, 255u8, 0.30) } else { ui.Color.srgb(37u8, 99u8, 235u8, 0.22) }
+    let ed_box = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(ED_PAD_X, ED_PAD_Y), clip_children: true })
+    let ed_st_base = v.style(ui.Style { font: mono, color: .Some(t.text), skip_text_measure: true })
+    let ed_st_active = v.style(ui.Style { font: mono, color: .Some(t.text), skip_text_measure: true })
+    let ed_st_h1 = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(accent), skip_text_measure: true })
+    let ed_st_h2 = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(accent), skip_text_measure: true })
+    let ed_st_h3 = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(t.text), skip_text_measure: true })
+    let ed_st_quote = v.style(ui.Style { font: mono, color: .Some(t.muted), skip_text_measure: true })
+    let ed_st_code = v.style(ui.Style { font: mono, color: .Some(t.muted), bg: .Some(t.surface), skip_text_measure: true })
+    let ed_st_done = v.style(ui.Style { font: mono, color: .Some(t.muted), skip_text_measure: true })
 
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
@@ -2133,7 +2277,59 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
             v.col("editor_col", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: pane }) { mut v =>
                 v.text("note_title", s.selected_title(), heading)
                 v.text("note_key", s.selected_key(), muted)
-                v.editor_in("editor", "Note body", .Fill, .Fill, ui.Font.body(), g.editor.book, g.editor.pane)
+                v.col("editor", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: ed_box }) { mut v =>
+                    let rows = g.ed_rows.clone()
+                    let text = g.editor.mirror.text()
+                    let sel = g.editor.selection()
+                    let caret = sel.caret
+                    let sel_lo = if sel.anchor <= sel.caret { sel.anchor } else { sel.caret }
+                    let sel_hi = if sel.anchor <= sel.caret { sel.caret } else { sel.anchor }
+                    let rr_len = rows.len()
+                    let caret_row = if rr_len == 0u64 { 0u64 } else { rows_row_for(rows.view_of(), caret) }
+                    let rect_w = if g.ed_rect.w > 80.0 { g.ed_rect.w - 2.0 * ED_PAD_X } else { 620.0 }
+                    let rect_h = if g.ed_rect.h > 60.0 { g.ed_rect.h - 2.0 * ED_PAD_Y } else { 470.0 }
+                    let scroll = g.ed_scroll
+                    let max_vis = ed_visible_rows(g) + 2u64
+                    let start = if scroll > rr_len { rr_len } else { scroll }
+                    let end = if start + max_vis > rr_len { rr_len } else { start + max_vis }
+                    v.stack("ed_stack", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                        v.col("ed_lines", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                            let ri = start
+                            while ri < end {
+                                let row = rows[ri]
+                                let active = ri == caret_row
+                                let disp = row_display(text, row, active)
+                                let st = if active { ed_st_active } else if disp.kind == 1u8 { ed_st_h1 } else if disp.kind == 2u8 { ed_st_h2 } else if disp.kind == 3u8 { ed_st_h3 } else if disp.kind == 4u8 { ed_st_quote } else if disp.kind == 5u8 { ed_st_code } else if disp.kind == 7u8 { ed_st_done } else { ed_st_base }
+                                v.text_box("er_${ri}", disp.text, ui.Sizing.Fixed { pt: rect_w }, ui.Sizing.Fixed { pt: ED_LINE_H }, st)
+                                ri += 1u64
+                            }
+                        }
+                        v.canvas_static("ed_marks", ui.Size { w: rect_w, h: rect_h }, |mut c: ui.canvas.Ctx| {
+                            if sel_hi > sel_lo {
+                                let sr = start
+                                let slim = if start + 54u64 < end { start + 54u64 } else { end }
+                                while sr < slim {
+                                    let row = rows[sr]
+                                    let (c0, cn) = row_selection_cols(text, row, sr == caret_row, sel_lo, sel_hi)
+                                    let w0 = cn.to_f32() * g.ed_char_w
+                                    let covers_nl = sel_hi > row.end && sel_lo <= row.end
+                                    if cn > 0u64 || covers_nl {
+                                        let ww = if w0 < 2.0 { 2.0 } else { w0 }
+                                        canvas_rect(mut c, c0.to_f32() * g.ed_char_w, (sr - start).to_f32() * ED_LINE_H, ww, ED_LINE_H - 2.0, sel_ink)
+                                    }
+                                    sr += 1u64
+                                }
+                            }
+                            if g.ed_focused && rows.len() > 0u64 {
+                                let (cx, cy) = caret_xy(rows.view_of(), text, caret, scroll, g.ed_char_w, ED_LINE_H, 0.0, 0.0)
+                                if cy >= -ED_LINE_H && cy <= rect_h {
+                                    canvas_rect(mut c, cx, cy + 2.0, 1.6, ED_LINE_H - 4.0, accent)
+                                }
+                            }
+                        })
+                    }
+                }
+                v.on_click(.Noop)
                 if g.suggestions.len() > 0u64 && !g.sug_suppressed {
                     let npick = g.suggestions.len()
                     v.row("suggestions", ui.Box { gap: 6.0, style: bar, align: .Center }) { mut v =>
@@ -2502,6 +2698,10 @@ pub fn main() -> u8 {
         defer sh.close()
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
         let host = sh.host_handle()
+        // Calibrate the editor cell width from the host monospace font (fallback 7.8).
+        let ten = std.bytes.of_str("0000000000")
+        let w10 = provide { ui.engine.HostTextProbe.Live } { ui.engine.HostTextProbe.measure(host, ten.view_of(), 13.0, ui.FACE_MONO.to_u32()) }
+        if w10 > 10.0 { g.ed_char_w = w10 / 10.0 }
         // First frame, then focus the editor so typing lands in the note immediately.
         g.started_ns = std.sys.Clock.now()
         let k0 = w.step_host_with(g, mut sh, gui_draw)
@@ -2542,6 +2742,14 @@ pub fn main() -> u8 {
                     let _ = editor_key(mut w, mut g, host, e)
                     i += 1u64
                 }
+            }
+            // Raw pointer events for the custom editor (click / drag / wheel).
+            let pe = 0u64
+            while pe < 32u64 {
+                let e = into[pe]
+                if e.kind == 0u32 { break }
+                let _ = editor_pointer_event(mut w, mut g, e)
+                pe += 1u64
             }
             // Palette keyboard navigation: Up/Down move the hit selection, Enter
             // opens it, Escape closes the palette.
@@ -2628,6 +2836,9 @@ pub fn main() -> u8 {
                 g.frame_count += 1u64
                 g.step_ns_total += std.sys.Clock.now() - frame_t0
             }
+            // Capture the presented editor rect and focus for the next draw/hit-test.
+            g.ed_rect = ui.Scene.rect_of(w, body_field()) ?? g.ed_rect
+            g.ed_focused = w.eph.focus == body_field()
             let now = now_ms()
             // Background vault loading: read a batch of notes per frame until done.
             pump_loading(mut g, 96u64)

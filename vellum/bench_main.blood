@@ -112,6 +112,7 @@ pub fn main() -> u8 {
         let k3 = 0u64
         while k3 < m {
             let _ = vellum.EditorDoc.insert(mut w, mut g.editor, 0u64, "x")
+            vellum.sync_turn(mut g, 1000000000000u64 + k3)
             let _ = w.step_with(g, mut sh, ui.OutlineText {}, bench_draw)
             k3 += 1u64
         }

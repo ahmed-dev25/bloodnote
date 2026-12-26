@@ -13,7 +13,8 @@ pub struct EditorDoc {
     pub book: ui.SharedDocument
     pub pane: ui.authority.Owner
     pub field: ui.Id
-    pub mirror: ui.doc.Document,
+    pub mirror: ui.doc.Document
+    pub sel: ui.doc.Selection = ui.doc.Selection { anchor: 0u64, caret: 0u64 },
 }
 
 // Creates a shared document with one mounted pane (window 1) and the `body`
@@ -30,20 +31,22 @@ pub fn EditorDoc.rev(d: EditorDoc) -> u64 { d.mirror.rev() }
 pub fn EditorDoc.len(d: EditorDoc) -> u64 { d.mirror.len() }
 
 pub fn EditorDoc.selection(d: EditorDoc) -> ui.doc.Selection {
-    match d.book.session(d.pane) {
-        .Some(p) => p.selection,
-        .None => ui.doc.Selection { anchor: 0u64, caret: 0u64 },
-    }
+    let n = d.mirror.len()
+    let a = if d.sel.anchor > n { n } else { d.sel.anchor }
+    let c = if d.sel.caret > n { n } else { d.sel.caret }
+    ui.doc.Selection { anchor: a, caret: c }
 }
 
-// Commits `edit` against the current revision through the scene, then mirrors
-// it. Returns the delta, or .None when the editor is not displayed/focused or
-// the revision is stale.
+// Applies `edit` directly to the document mirror (text + undo history). The
+// custom live editor renders the mirror itself, so no ui Scene field binding is
+// needed; `w` is kept for call-site compatibility.
 pub fn EditorDoc.commit<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, edit: ui.doc.Edit) -> Option<ui.doc.EditDelta> {
     let base = d.mirror.rev()
-    let copy = edit.clone()
-    let delta = w.edit_document(mut d.book, d.field, base, edit)?
-    let _ = d.mirror.apply(base, copy)?
+    let delta = d.mirror.apply(base, edit)?
+    let n = d.mirror.len()
+    if d.sel.anchor > n { d.sel.anchor = n }
+    if d.sel.caret > n { d.sel.caret = n }
+    w.invalidate()
     .Some(delta)
 }
 
@@ -56,7 +59,7 @@ pub fn EditorDoc.insert<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, at: u64, te
     // Park the caret right after the inserted text.
     if res is .Some(_) {
         let place = ui.doc.Selection { anchor: after, caret: after }
-        let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+        d.sel = place
     }
     res
 }
@@ -72,7 +75,7 @@ pub fn EditorDoc.replace<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, start: u64
     let res = EditorDoc.commit(mut w, mut d, edit)
     if res is .Some(_) {
         let place = ui.doc.Selection { anchor: after, caret: after }
-        let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+        d.sel = place
     }
     res
 }
@@ -125,7 +128,7 @@ pub fn EditorDoc.complete_link<Msg>(mut w: ui.Scene<Msg>, mut d: EditorDoc, targ
     let inserted = next[mut_pre..next.len() - mut_suf].clone()
     let delta = EditorDoc.replace(mut w, mut d, del_start, del_end, inserted)?
     let place = ui.doc.Selection { anchor: new_caret, caret: new_caret }
-    let _ = d.book.position(d.pane, d.mirror.rev(), place, 0.0)
+    d.sel = place
     .Some(delta)
 }
 
@@ -135,7 +138,8 @@ pub fn EditorDoc.set_selection(mut d: EditorDoc, anchor: u64, caret: u64) -> boo
     let n = d.mirror.len()
     let a = if anchor > n { n } else { anchor }
     let c = if caret > n { n } else { caret }
-    d.book.position(d.pane, d.mirror.rev(), ui.doc.Selection { anchor: a, caret: c }, 0.0)
+    d.sel = ui.doc.Selection { anchor: a, caret: c }
+    true
 }
 
 pub fn EditorDoc.selected_text(d: EditorDoc) -> str {

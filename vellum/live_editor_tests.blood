@@ -1,0 +1,128 @@
+namespace vellum
+
+// Tests for the custom virtualized live-preview editor model (live_editor.blood).
+
+test "rows_build soft-wraps long lines, keeps empty lines and a trailing line" {
+    let rows = rows_build("abc\ndefghijkl", 8u64)
+    assert rows.len() == 3u64
+    assert rows[0u64].line == 0u64 && rows[0u64].start == 0u64 && rows[0u64].end == 3u64 && !rows[0u64].cont
+    assert rows[1u64].line == 1u64 && rows[1u64].start == 4u64 && rows[1u64].end == 12u64 && !rows[1u64].cont
+    assert rows[2u64].line == 1u64 && rows[2u64].start == 12u64 && rows[2u64].end == 13u64 && rows[2u64].cont
+    // row lookup: wrap boundary goes to the continuation row
+    assert rows_row_for(rows.view_of(), 0u64) == 0u64
+    assert rows_row_for(rows.view_of(), 2u64) == 0u64
+    assert rows_row_for(rows.view_of(), 4u64) == 1u64
+    assert rows_row_for(rows.view_of(), 11u64) == 1u64
+    assert rows_row_for(rows.view_of(), 12u64) == 2u64
+    assert rows_row_for(rows.view_of(), 99u64) == 2u64
+    // empty line + trailing newline produce their own rows
+    let r2 = rows_build("a\n\nb\n", 40u64)
+    assert r2.len() == 4u64
+    assert r2[1u64].start == 2u64 && r2[1u64].end == 2u64
+    assert r2[2u64].start == 3u64 && r2[2u64].end == 4u64
+    assert r2[3u64].start == 5u64 && r2[3u64].end == 5u64 && r2[3u64].line == 3u64
+    // single empty note still has one row
+    assert rows_build("", 40u64).len() == 1u64
+    // minimum column budget clamps to 8
+    assert rows_build("abcdefghij", 1u64).len() == 2u64
+}
+
+test "line_kind and live_display hide Markdown markers on inactive rows only" {
+    assert line_kind("# One") == 1u8 && line_kind("## Two") == 2u8 && line_kind("### Three") == 3u8
+    assert line_kind("#### Four") == 3u8
+    assert line_kind("- [ ] task") == 6u8 && line_kind("  * [x] done") == 7u8
+    assert line_kind("- bullet") == 8u8 && line_kind("> quote") == 4u8
+    assert line_kind("```rust") == 5u8 && line_kind("plain") == 0u8
+    // headings: marker hidden inactive, raw when active
+    let h = live_display("# Title", false, false)
+    assert h.kind == 1u8 && h.text == "Title" && h.map.len() == 5u64 && h.map[0u64] == 2u64
+    let ha = live_display("# Title", true, false)
+    assert ha.text == "# Title" && ha.kind == 1u8 && ha.map[0u64] == 0u64
+    // tasks: "- " becomes "[ ] " / "[x] " and inline markers are stripped
+    let t = live_display("- [ ] buy **milk**", false, false)
+    assert t.kind == 6u8 && t.text == "[ ] buy milk"
+    let td = live_display("  * [X] done ~~now~~", false, false)
+    assert td.kind == 7u8 && td.text == "  [x] done now"
+    // quote and inline code
+    let q = live_display("> hello `code`", false, false)
+    assert q.kind == 4u8 && q.text == "hello code"
+    // wikilinks render their label (alias, target, or local heading)
+    let w = live_display("See [[Projects/Kickoff|kickoff]] and [[Reading#Books]] and [[#Local]]", false, false)
+    assert w.text == "See kickoff and Reading and Local"
+    // plain emphasis markers are hidden
+    assert live_display("a **b** __c__ ~~d~~ ==e== `f`", false, false).text == "a b c d e f"
+    // bullets keep their text; continuation rows are never transformed
+    assert live_display("- item", false, false).text == "- item"
+    assert live_display("  **x**", false, true).text == "  **x**"
+    // unclosed wikilink brackets are left literal
+    assert live_display("see [[open", false, false).text == "see [[open"
+}
+
+test "display mapping converts between raw offsets and display columns" {
+    let d = live_display("- [ ] buy milk", false, false)
+    assert d.text == "[ ] buy milk"
+    // raw char 6 is 'b' (the 5th display char, column 4)
+    assert raw_for_disp_col(d, 4u64, 13u64) == 6u64
+    assert disp_col_for_raw(d, 6u64) == 4u64
+    assert raw_for_disp_col(d, 0u64, 13u64) == 2u64
+    assert raw_for_disp_col(d, 99u64, 13u64) == 13u64
+    // heading mapping
+    let h = live_display("## Hi", false, false)
+    assert raw_for_disp_col(h, 0u64, 5u64) == 3u64
+    // wikilink alias mapping
+    let k = live_display("[[Target|Alias]] tail", false, false)
+    assert k.text == "Alias tail"
+    assert raw_for_disp_col(k, 0u64, 19u64) == 9u64
+    assert raw_for_disp_col(k, 5u64, 19u64) == 16u64
+    // the active row is the identity mapping
+    let a = live_display("- [ ] so **raw**", true, false)
+    assert a.text == "- [ ] so **raw**" && raw_for_disp_col(a, 4u64, a.text.len()) == 4u64
+}
+
+test "caret_xy and hit_offset agree on raw rows and live-preview rows" {
+    let text = "hello\nworld\n"
+    let rows = rows_build(text, 40u64)
+    let (x0, y0) = caret_xy(rows.view_of(), text, 0u64, 0u64, 7.8, 18.0, 10.0, 8.0)
+    assert x0 == 10.0 && y0 == 8.0
+    // offset 8 = 'o' of "world": line 1 (starts at 6), column 2
+    let (x1, y1) = caret_xy(rows.view_of(), text, 8u64, 0u64, 7.8, 18.0, 10.0, 8.0)
+    assert std.f32.abs(x1 - (10.0 + 2.0 * 7.8)) < 0.01 && std.f32.abs(y1 - 26.0) < 0.01
+    let hit = hit_offset(rows.view_of(), text, 1u64, x1 + 0.2, y1 + 4.0, 0u64, 7.8, 18.0, 10.0, 8.0)
+    assert hit == 8u64
+    // clicking past the end of a short line clamps to the row end
+    let end_hit = hit_offset(rows.view_of(), text, 0u64, 500.0, 10.0, 0u64, 7.8, 18.0, 10.0, 8.0)
+    assert end_hit == 5u64
+    // clicking below the text clamps to the end of the note
+    assert hit_offset(rows.view_of(), text, 0u64, 12.0, 900.0, 0u64, 7.8, 18.0, 10.0, 8.0) == text.len()
+    // inactive task row: click on display column 4 ("buy") maps to raw offset 6
+    let task = "- [ ] buy milk"
+    let trows = rows_build(task, 40u64)
+    let tx = 10.0 + 4.0 * 7.8
+    let th = hit_offset(trows.view_of(), task, 99u64, tx + 0.1, 12.0, 0u64, 7.8, 18.0, 10.0, 8.0)
+    assert th == 6u64
+    // scrolling shifts hit-test rows and caret y
+    let (sx, sy) = caret_xy(rows.view_of(), text, 8u64, 1u64, 7.8, 18.0, 10.0, 8.0)
+    assert std.f32.abs(sy - 8.0) < 0.01
+    let sh = hit_offset(rows.view_of(), text, 1u64, sx + 0.2, sy + 2.0, 1u64, 7.8, 18.0, 10.0, 8.0)
+    assert sh == 8u64
+}
+
+test "row_selection_cols maps a raw selection through the live display" {
+    let text = "**abc**\ndef"
+    let rows = rows_build(text, 40u64)
+    // the whole bold span selected: display "abc" columns 0..3
+    let (c0, cn) = row_selection_cols(text, rows[0u64], false, 2u64, 5u64)
+    assert c0 == 0u64 && cn == 3u64
+    // selection ending inside the hidden markers still clamps to the display end
+    let (d0, dn) = row_selection_cols(text, rows[0u64], false, 0u64, 9u64)
+    assert d0 == 0u64 && dn == 3u64
+    // active row selection is raw identity
+    let (a0, an) = row_selection_cols(text, rows[0u64], true, 2u64, 5u64)
+    assert a0 == 2u64 && an == 3u64
+    // no overlap returns zero width
+    let (z0, zn) = row_selection_cols(text, rows[0u64], false, 20u64, 30u64)
+    assert z0 == 0u64 && zn == 0u64
+    // selection covering line 2 clamps to its display length
+    let (l0, ln) = row_selection_cols(text, rows[1u64], false, 8u64, 11u64)
+    assert l0 == 0u64 && ln == 3u64
+}

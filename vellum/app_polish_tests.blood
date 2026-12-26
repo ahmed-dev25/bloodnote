@@ -374,3 +374,82 @@ test "open-search, help and close-palette transitions are pure state changes" {
         assert g.app.selected_key() == "Note" && g.editor.selection().caret == 0u64
     }
 }
+@tag("native") test "custom live editor: focus, rows, click/drag/double-click selection and wheel scroll" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        let body = "hello world\nsecond line\nthird line\n"
+        write_note("v", "Note", body)?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // capture the presented editor rect, then build the row layout for it
+        let r = ui.Scene.rect_of(w, body_field()) ?? ui.Rect.zero()
+        assert r.w > 200.0 && r.h > 100.0
+        g.ed_rect = r
+        sync_turn(mut g, 1000u64)
+        assert g.ed_rows.len() == 4u64 && g.ed_rows_rev == g.editor.rev()
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // the editor container accepts focus so raw keys reach editor_key
+        w.input_with(mut g, .Focus(body_field()), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        w.input_with(mut g, .Focus(body_field()), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert w.eph.focus == body_field()
+        let cw = g.ed_char_w
+        // click at line 1 ("second line"), column 2 -> offset 12 + 2 = 14
+        let lx = ED_PAD_X + 2.0 * cw
+        let ly = ED_PAD_Y + 1.0 * ED_LINE_H + 4.0
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + lx) * 16.0).to_i32(), b: ((r.y + ly) * 16.0).to_i32(), t_ns: 1u64 }
+        assert editor_pointer_event(mut w, mut g, down)
+        assert g.editor.selection().caret == 14u64 && g.editor.selection().anchor == 14u64 && g.ed_drag
+        // drag to column 6 of the same line -> selection 14..18
+        let mv = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: ((r.x + ED_PAD_X + 6.0 * cw) * 16.0).to_i32(), b: ((r.y + ly) * 16.0).to_i32(), t_ns: 2u64 }
+        assert editor_pointer_event(mut w, mut g, mv)
+        assert g.editor.selection().anchor == 14u64 && g.editor.selection().caret == 18u64
+        let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0u32, a: ((r.x + lx) * 16.0).to_i32(), b: ((r.y + ly) * 16.0).to_i32(), t_ns: 3u64 }
+        assert editor_pointer_event(mut w, mut g, up)
+        assert !g.ed_drag
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // double-click inside "world" selects the word
+        let wx = ED_PAD_X + 8.0 * cw
+        let d1 = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + wx) * 16.0).to_i32(), b: ((r.y + ED_PAD_Y + 4.0) * 16.0).to_i32(), t_ns: 4u64 }
+        assert editor_pointer_event(mut w, mut g, d1)
+        let _ = editor_pointer_event(mut w, mut g, up)
+        let d2 = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + wx + 0.1) * 16.0).to_i32(), b: ((r.y + ED_PAD_Y + 4.0) * 16.0).to_i32(), t_ns: 5u64 }
+        assert editor_pointer_event(mut w, mut g, d2)
+        assert g.editor.selection().anchor == 6u64 && g.editor.selection().caret == 11u64
+        let _ = editor_pointer_event(mut w, mut g, up)
+        // wheel scroll is clamped on a short note (4 rows fit the viewport)
+        g.ed_scroll = 0u64
+        let wheel = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0u32, a: 0, b: (-2.0 * ED_LINE_H * 16.0).to_i32(), t_ns: 6u64 }
+        assert editor_pointer_event(mut w, mut g, wheel)
+        assert g.ed_scroll == 0u64
+        // typing still edits the document and sync_turn rebuilds rows
+        let _ = EditorDoc.set_selection(mut g.editor, 0u64, 0u64)
+        let _ = EditorDoc.type_text(mut w, mut g.editor, "> ")
+        sync_turn(mut g, 1100u64)
+        assert g.editor.text().starts_with("> hello world")
+        assert g.ed_rows_rev == g.editor.rev()
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // the new first row is a quote (prefix hidden on inactive rows; active shows raw)
+        assert g.ed_rows[0u64].end >= 2u64
+        // a 20k-line note only lays out rows once and draws the visible window
+        let big: Vec<str> = []
+        let bi = 0u64
+        while bi < 20000u64 { big.push("# Line ${std.text.show(bi)}") ; bi += 1u64 }
+        let bigs = std.text.join(big, "\n")
+        let _ = EditorDoc.set_text(mut w, mut g.editor, bigs.clone())
+        g.ed_rect = r
+        sync_turn(mut g, 1200u64)
+        assert g.ed_rows.len() == 20000u64
+        // wheel scroll down two rows on the long note: content moves up (negative b)
+        g.ed_scroll = 0u64
+        let wheel2 = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0u32, a: 0, b: (-2.0 * ED_LINE_H * 16.0).to_i32(), t_ns: 7u64 }
+        assert editor_pointer_event(mut w, mut g, wheel2)
+        assert g.ed_scroll == 2u64
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+    }
+}

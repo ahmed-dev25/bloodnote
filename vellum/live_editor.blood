@@ -1,0 +1,391 @@
+namespace vellum
+
+// Custom virtualized live-preview editor model (pure functions).
+//
+// The note is laid out into visual rows (soft-wrapped at a character column
+// budget for the monospace editor font). Only the rows intersecting the
+// viewport are drawn by the GUI, so a 20,000-line note costs the same per frame
+// as a short one. Inactive rows render a "live preview" form of the Markdown
+// line (heading marks, emphasis markers, code ticks and wikilink brackets are
+// hidden); the row holding the caret shows the raw source. Every display row
+// carries a mapping back to raw byte offsets so mouse clicks, drag selection and
+// caret drawing stay exact while the visual text differs from the source.
+
+pub const ED_PAD_X: f32 = 10.0
+pub const ED_PAD_Y: f32 = 8.0
+pub const ED_LINE_H: f32 = 18.0
+pub const ED_CHAR_W: f32 = 7.8
+
+@derive(Copy)
+pub struct EdRow {
+    pub line: u64,
+    pub start: u64,
+    pub end: u64,
+    pub cont: bool,
+}
+
+pub struct LiveDisp {
+    pub text: str,
+    pub kind: u8,
+    // Raw byte offset (relative to the row start) for each display character.
+    pub map: Vec<u64>,
+}
+
+fn utf8_next(text: str, p: u64, limit: u64) -> u64 {
+    let i = p + 1u64
+    while i < limit && (text.byte(i) & 192u8) == 128u8 { i += 1u64 }
+    if i > limit { limit } else { i }
+}
+
+pub fn rows_build(text: str, cols: u64) -> Vec<EdRow> {
+    let out: Vec<EdRow> = []
+    let maxc = if cols < 8u64 { 8u64 } else { cols }
+    let n = text.len()
+    let line = 0u64
+    let pos = 0u64
+    let go = true
+    while go {
+        let e = try { text.find_from("\n", pos)? } catch { e2 => n }
+        let ce = if e > pos && text.byte(e - 1u64) == 13u8 { e - 1u64 } else { e }
+        if ce - pos <= maxc {
+            out.push(EdRow { line: line, start: pos, end: ce, cont: false })
+        } else {
+            let chunk = pos
+            let cur = pos
+            while cur < ce {
+                let mut_end = cur + maxc
+                if mut_end >= ce {
+                    mut_end = ce
+                } else {
+                    while mut_end > cur && (text.byte(mut_end) & 192u8) == 128u8 { mut_end -= 1u64 }
+                    if mut_end == cur { mut_end = cur + maxc }
+                }
+                out.push(EdRow { line: line, start: chunk, end: mut_end, cont: chunk != pos })
+                chunk = mut_end
+                cur = mut_end
+            }
+        }
+        if e >= n {
+            go = false
+        } else {
+            pos = e + 1u64
+            line += 1u64
+        }
+    }
+    out
+}
+pub fn rows_chars(text: str, start: u64, end: u64) -> u64 {
+    let n = 0u64
+    let p = start
+    while p < end {
+        p = utf8_next(text, p, end)
+        n += 1u64
+    }
+    n
+}
+
+// Visual row containing byte offset `off` (ties on a wrapped boundary go to the
+// later row, so the caret shows at the start of the continuation).
+pub fn rows_row_for(rows: [EdRow], off: u64) -> u64 {
+    let lo = 0u64
+    let hi = if rows.len() == 0u64 { 0u64 } else { rows.len() - 1u64 }
+    while lo < hi {
+        let mid = (lo + hi + 1u64) / 2u64
+        if rows[mid].start <= off { lo = mid } else { hi = mid - 1u64 }
+    }
+    lo
+}
+
+// Safe slice of the row's text (clamps stale layout rows to the current text).
+fn row_slice(text: str, row: EdRow) -> str {
+    let n = text.len()
+    let s = if row.start > n { n } else { row.start }
+    let e0 = if row.end > n { n } else { row.end }
+    let e = if e0 < s { s } else { e0 }
+    text[s..e].clone()
+}
+
+fn leading_ws(raw: str) -> u64 {
+    let s = 0u64
+    while s < raw.len() && (raw.byte(s) == 32u8 || raw.byte(s) == 9u8) { s += 1u64 }
+    s
+}
+
+// Line classification: 0 body, 1/2/3 heading levels (4-6 map to 3), 4 quote,
+// 5 code fence, 6 open task, 7 done task, 8 bullet.
+pub fn line_kind(raw: str) -> u8 {
+    let n = raw.len()
+    let s = leading_ws(raw)
+    if s >= n { return 0u8 }
+    let c = raw.byte(s)
+    if (c == 96u8 || c == 126u8) && s + 2u64 < n && raw.byte(s + 1u64) == c && raw.byte(s + 2u64) == c { return 5u8 }
+    if c == 35u8 {
+        let mut_e = s
+        while mut_e < n && raw.byte(mut_e) == 35u8 && mut_e < s + 7u64 { mut_e += 1u64 }
+        let hc = mut_e - s
+        if hc >= 1u64 && hc <= 6u64 && mut_e < n && raw.byte(mut_e) == 32u8 {
+            if hc == 1u64 { return 1u8 }
+            if hc == 2u64 { return 2u8 }
+            return 3u8
+        }
+    }
+    if c == 62u8 { return 4u8 }
+    if (c == 45u8 || c == 42u8 || c == 43u8) && s + 1u64 < n && raw.byte(s + 1u64) == 32u8 {
+        if s + 5u64 < n && raw.byte(s + 2u64) == 91u8 && raw.byte(s + 4u64) == 93u8 && raw.byte(s + 5u64) == 32u8 {
+            let st = raw.byte(s + 3u64)
+            if st == 32u8 { return 6u8 }
+            if st == 120u8 || st == 88u8 { return 7u8 }
+        }
+        return 8u8
+    }
+    0u8
+}
+
+fn disp_identity(raw: str, kind: u8) -> LiveDisp {
+    let map: Vec<u64> = []
+    let p = 0u64
+    while p < raw.len() {
+        map.push(p)
+        p = utf8_next(raw, p, raw.len())
+    }
+    LiveDisp { text: raw.clone(), kind: kind, map: map }
+}
+
+// Inline markers hidden on an inactive row: **, __, ~~, ==, backticks and
+// wikilink brackets ([[Target|Alias]] shows Alias, [[Target#Heading]] shows
+// Target, [[#Heading]] shows Heading). Output characters map to raw offsets.
+fn inline_emit(raw: str, from: u64, mut b: std.bytes.Bytes, mut map: Vec<u64>) {
+    let n = raw.len()
+    let p = from
+    while p < n {
+        let c = raw.byte(p)
+        if c == 91u8 && p + 1u64 < n && raw.byte(p + 1u64) == 91u8 {
+            let mut_e = p + 2u64
+            let found = false
+            while mut_e + 1u64 < n {
+                if raw.byte(mut_e) == 93u8 && raw.byte(mut_e + 1u64) == 93u8 {
+                    found = true
+                    break
+                }
+                mut_e += 1u64
+            }
+            if found {
+                let a0 = p + 2u64
+                let a1 = mut_e
+                // alias after '|'
+                let bar = try { raw.find_from("|", a0)? } catch { e2 => n }
+                if bar < a1 {
+                    a0 = bar + 1u64
+                } else {
+                    // drop "#heading" part; keep the heading when the target is empty
+                    let hash = try { raw.find_from("#", a0)? } catch { e2 => n }
+                    if hash < a1 {
+                        if hash == a0 { a0 = hash + 1u64 } else { a1 = hash }
+                    }
+                }
+                let q = a0
+                while q < a1 {
+                    let next = utf8_next(raw, q, a1)
+                    b.push_str(raw[q..next])
+                    map.push(q)
+                    q = next
+                }
+                p = mut_e + 2u64
+                continue
+            }
+        }
+        if c == 42u8 && p + 1u64 < n && raw.byte(p + 1u64) == 42u8 {
+            p += 2u64
+            continue
+        }
+        if c == 95u8 && p + 1u64 < n && raw.byte(p + 1u64) == 95u8 {
+            p += 2u64
+            continue
+        }
+        if c == 126u8 && p + 1u64 < n && raw.byte(p + 1u64) == 126u8 {
+            p += 2u64
+            continue
+        }
+        if c == 61u8 && p + 1u64 < n && raw.byte(p + 1u64) == 61u8 {
+            p += 2u64
+            continue
+        }
+        if c == 96u8 {
+            p += 1u64
+            continue
+        }
+        let next = utf8_next(raw, p, n)
+        b.push_str(raw[p..next])
+        map.push(p)
+        p = next
+    }
+}
+
+pub fn live_display(raw: str, active: bool, cont: bool) -> LiveDisp {
+    let kind = line_kind(raw)
+    if active || cont { return disp_identity(raw, kind) }
+    let n = raw.len()
+    let s = leading_ws(raw)
+    let b = std.bytes.Bytes.new()
+    let map: Vec<u64> = []
+    let start = s
+    let mut_start = start
+    if kind == 6u8 || kind == 7u8 {
+        // indent + checkbox (4 ASCII chars) replacing "- " and keeping "[ ] "
+        let p = 0u64
+        while p < s {
+            b.push_byte(raw.byte(p))
+            map.push(p)
+            p += 1u64
+        }
+        let tok = s + 2u64
+        let cb = if kind == 6u8 { "[ ] " } else { "[x] " }
+        let ci = 0u64
+        while ci < 4u64 {
+            b.push_byte(cb.byte(ci))
+            map.push(tok)
+            ci += 1u64
+        }
+        mut_start = tok + 4u64
+    } else if kind == 1u8 || kind == 2u8 || kind == 3u8 {
+        let p = 0u64
+        while p < s {
+            b.push_byte(raw.byte(p))
+            map.push(p)
+            p += 1u64
+        }
+        let mut_e = s
+        while mut_e < n && raw.byte(mut_e) == 35u8 { mut_e += 1u64 }
+        mut_start = if mut_e + 1u64 <= n { mut_e + 1u64 } else { n }
+    } else if kind == 4u8 {
+        let p = 0u64
+        while p < s {
+            b.push_byte(raw.byte(p))
+            map.push(p)
+            p += 1u64
+        }
+        mut_start = if s + 1u64 < n && raw.byte(s + 1u64) == 32u8 { s + 2u64 } else { s + 1u64 }
+    }
+    inline_emit(raw, mut_start, mut b, mut map)
+    LiveDisp { text: b.to_str() ?? "", kind: kind, map: map }
+}
+
+// Display column (character count) for a raw byte offset inside the row.
+pub fn disp_col_for_raw(disp: LiveDisp, raw_rel: u64) -> u64 {
+    let cols = 0u64
+    let i = 0u64
+    while i < disp.map.len() {
+        if disp.map[i] < raw_rel { cols += 1u64 }
+        i += 1u64
+    }
+    cols
+}
+
+// Raw byte offset inside the row for a display character column.
+pub fn raw_for_disp_col(disp: LiveDisp, col: u64, raw_len: u64) -> u64 {
+    if col >= disp.map.len() { return raw_len }
+    let v = disp.map[col]
+    if v > raw_len { raw_len } else { v }
+}
+
+// Caret position (x, y) in editor-local points for byte offset `off`.
+pub fn caret_xy(rows: [EdRow], text: str, off: u64, scroll: u64, char_w: f32, line_h: f32, pad_x: f32, pad_y: f32) -> (f32, f32) {
+    if rows.len() == 0u64 { return (pad_x, pad_y) }
+    let ri = rows_row_for(rows, off)
+    let row = rows[ri]
+    let raw = row_slice(text, row)
+    let disp = live_display(raw, true, row.cont)
+    let rel = if off < row.start { 0u64 } else if off > row.end { row.end - row.start } else { off - row.start }
+    let col = disp_col_for_raw(disp, rel)
+    let x = pad_x + col.to_f32() * char_w
+    let r = if ri >= scroll { ri - scroll } else { 0u64 }
+    let y = pad_y + r.to_f32() * line_h
+    (x, y)
+}
+
+// Byte offset in `text` for a pointer at editor-local (x, y). Rows other than
+// `active_row` are hit-tested against their live-preview display text.
+pub fn hit_offset(rows: [EdRow], text: str, active_row: u64, x: f32, y: f32, scroll: u64, char_w: f32, line_h: f32, pad_x: f32, pad_y: f32) -> u64 {
+    if rows.len() == 0u64 { return 0u64 }
+    let vis = if y <= pad_y { 0u64 } else { ((y - pad_y) / line_h).to_u64() }
+    let mut_ri = scroll + vis
+    if mut_ri >= rows.len() { return text.len() }
+    let ri = mut_ri
+    let row = rows[ri]
+    let raw = row_slice(text, row)
+    let disp = live_display(raw.clone(), ri == active_row, row.cont)
+    let dx = x - pad_x
+    let dlen = disp.map.len()
+    let col_char = if dx <= 0.0 { 0u64 } else { (dx / char_w + 0.5).to_u64() }
+    let col = if col_char > dlen { dlen } else { col_char }
+    let rel = if ri == active_row {
+        // raw row: clamp by characters
+        if col >= dlen { raw.len() } else if col == 0u64 { 0u64 } else { disp.map[col] }
+    } else {
+        raw_for_disp_col(disp, col, raw.len())
+    }
+    row.start + rel
+}
+
+// Display text for drawing row `ri` given the caret row (active row shows raw).
+pub fn row_display(text: str, row: EdRow, is_active: bool) -> LiveDisp {
+    live_display(row_slice(text, row), is_active, row.cont)
+}
+
+// (column, length) of the selected part of row `ri`, in display characters.
+pub fn row_selection_cols(text: str, row: EdRow, is_active: bool, sel_lo: u64, sel_hi: u64) -> (u64, u64) {
+    if sel_hi <= sel_lo || row.end < sel_lo || row.start > sel_hi { return (0u64, 0u64) }
+    let raw = row_slice(text, row)
+    let disp = live_display(raw.clone(), is_active, row.cont)
+    let dlen = disp.map.len()
+    let lo_rel = if sel_lo <= row.start { 0u64 } else if sel_lo >= row.end { row.end - row.start } else { sel_lo - row.start }
+    let hi_rel = if sel_hi <= row.start { 0u64 } else if sel_hi >= row.end { row.end - row.start } else { sel_hi - row.start }
+    let c0 = disp_col_for_raw(disp, lo_rel)
+    let c1 = if sel_hi > row.end { dlen } else { disp_col_for_raw(disp, hi_rel) }
+    let c1b = if c1 < c0 { c0 } else { c1 }
+    (c0, c1b - c0)
+}
+
+// Editor column budget for an inner width and monospace cell width.
+pub fn cols_for_width(inner_w: f32, char_w: f32) -> u64 {
+    if !(inner_w > 0.0) || !(char_w > 0.0) { return 80u64 }
+    let c = (inner_w / char_w).to_u64()
+    if c < 8u64 { 8u64 } else { c }
+}
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b >= 128u8
+}
+
+// Word around byte offset `off` (ASCII letters/digits/underscore and non-ASCII
+// bytes). Returns (lo, hi); on whitespace/punctuation returns (off, off).
+pub fn word_span(text: str, off: u64) -> (u64, u64) {
+    let n = text.len()
+    let c = if off > n { n } else { off }
+    if c < n && is_word_byte(text.byte(c)) {
+        let lo = c
+        while lo > 0u64 && is_word_byte(text.byte(lo - 1u64)) { lo -= 1u64 }
+        let hi = c
+        while hi < n && is_word_byte(text.byte(hi)) { hi += 1u64 }
+        return (lo, hi)
+    }
+    if c > 0u64 && is_word_byte(text.byte(c - 1u64)) {
+        let lo = c - 1u64
+        while lo > 0u64 && is_word_byte(text.byte(lo - 1u64)) { lo -= 1u64 }
+        let hi = c
+        while hi < n && is_word_byte(text.byte(hi)) { hi += 1u64 }
+        return (lo, hi)
+    }
+    (c, c)
+}
+
+// Filled rectangle on a ui canvas (two triangles).
+pub fn canvas_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    if !(w > 0.0) || !(h > 0.0) { return }
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x + w, y)
+    let d = ui.canvas.Pt.new(x + w, y + h)
+    let e = ui.canvas.Pt.new(x, y + h)
+    c.tri_solid(a, b, d, ink, 0u32)
+    c.tri_solid(a, d, e, ink, 0u32)
+}
