@@ -1,0 +1,177 @@
+namespace vellum.cli
+
+// Headless CLI (`vellum.com`). Pure dispatch is unit-tested against MemFs + in-memory SQLite.
+
+pub struct CliResult {
+    pub code: u8,
+    pub output: str,
+}
+
+pub fn usage() -> str {
+    "vellum CLI (0.1.0)\n  files <vault>\n  search <vault> <query...>\n  read <vault> <key>\n  append <vault> <key> <text...>\n  backlinks <vault> <key>\n  tasks <vault> [today YYYY-MM-DD]\n  daily <vault> <YYYY-MM-DD>\n  index <vault>\n  mcp <vault>\n"
+}
+
+fn cli_ok(text: str) -> CliResult {
+    CliResult { code: 0u8, output: text.clone() }
+}
+
+fn cli_err(text: str) -> CliResult {
+    CliResult { code: 1u8, output: text.clone() }
+}
+
+fn emit(text: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())? } catch { std.sys.IoError { .. } => () }
+}
+
+fn rest_from(args: [str], start: u64) -> str {
+    let parts: Vec<str> = []
+    let i = start
+    while i < args.len() {
+        parts.push(args[i].clone())
+        i += 1u64
+    }
+    std.text.join(parts, " ")
+}
+
+// Rebuild the SQLite FTS index for a vault from its Markdown files.
+pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error, std.Malformed } {
+    vellum.init_schema()?
+    vellum.clear_all()?
+    let keys = vellum.scan_markdown(root)?
+    let i = 0u64
+    while i < keys.len() {
+        let text = vellum.read_note(root, keys[i].clone())?
+        vellum.index_note(keys[i].clone(), text)?
+        i += 1u64
+    }
+    keys.len()
+}
+
+pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { std.Malformed, std.sys.IoError, sql.Error } {
+    if args.len() == 0u64 { return cli_err(usage()) }
+    let cmd = args[0].clone()
+    if cmd == "files" {
+        if args.len() < 2u64 { return cli_err("usage: files <vault>") }
+        let keys = vellum.scan_markdown(args[1])?
+        let out: Vec<str> = []
+        let i = 0u64
+        while i < keys.len() {
+            out.push(std.text.join([keys[i].clone(), "\n"], ""))
+            i += 1u64
+        }
+        return cli_ok(std.text.join(out, ""))
+    }
+    if cmd == "read" {
+        if args.len() < 3u64 { return cli_err("usage: read <vault> <key>") }
+        let text = vellum.read_note(args[1], args[2])?
+        return cli_ok(text)
+    }
+    if cmd == "append" {
+        if args.len() < 4u64 { return cli_err("usage: append <vault> <key> <text...>") }
+        let root = args[1].clone()
+        let key = vellum.normalize_key(args[2])?
+        if key.is_empty() { return cli_err("append: empty key") }
+        let text = rest_from(args, 3u64)
+        let existing = if vellum.note_exists(root.clone(), key.clone())? { vellum.read_note(root.clone(), key.clone())? } else { "".clone() }
+        let sep = if existing.is_empty() || existing.ends_with("\n") { "" } else { "\n" }
+        let next = std.text.join([existing, sep, text, "\n"], "")
+        vellum.write_note(root, key.clone(), next)?
+        return cli_ok(std.text.join([key, "\n"], ""))
+    }
+    if cmd == "daily" {
+        if args.len() < 3u64 { return cli_err("usage: daily <vault> <YYYY-MM-DD>") }
+        let root = args[1].clone()
+        let key = vellum.daily_key("Daily", args[2])?
+        if !vellum.note_exists(root.clone(), key.clone())? {
+            vellum.write_note(root.clone(), key.clone(), "# ${args[2]}\n")?
+        }
+        return cli_ok(std.text.join([key, "\n"], ""))
+    }
+    if cmd == "search" {
+        if args.len() < 3u64 { return cli_err("usage: search <vault> <query...>") }
+        let root = args[1].clone()
+        let query = rest_from(args, 2u64)
+        let _ = sync_index(root)?
+        let hits = vellum.search(query, 20u64)?
+        let out: Vec<str> = []
+        let i = 0u64
+        while i < hits.len() {
+            out.push(std.text.join([hits[i].key.clone(), "\t", hits[i].title.clone(), "\t", hits[i].snippet.clone(), "\n"], ""))
+            i += 1u64
+        }
+        return cli_ok(std.text.join(out, ""))
+    }
+    if cmd == "backlinks" {
+        if args.len() < 3u64 { return cli_err("usage: backlinks <vault> <key>") }
+        let idx = vellum.index_vault(args[1].clone())?
+        let key = vellum.normalize_key(args[2])?
+        let edges = vellum.LinkIndex.backlinks(idx, key)
+        let out: Vec<str> = []
+        let i = 0u64
+        while i < edges.len() {
+            out.push(std.text.join([edges[i].source.clone(), "\n"], ""))
+            i += 1u64
+        }
+        return cli_ok(std.text.join(out, ""))
+    }
+    if cmd == "tasks" {
+        if args.len() < 2u64 { return cli_err("usage: tasks <vault> [today YYYY-MM-DD]") }
+        let root = args[1].clone()
+        let today = if args.len() >= 3u64 { args[2].clone() } else { "".clone() }
+        let keys = vellum.scan_markdown(root.clone())?
+        let out: Vec<str> = []
+        let i = 0u64
+        while i < keys.len() {
+            let text = vellum.read_note(root.clone(), keys[i].clone())?
+            let ts = vellum.Task.parse(text)
+            let k = 0u64
+            while k < ts.len() {
+                if !ts[k].done {
+                    let keep = if today.is_empty() { true } else {
+                        match ts[k].due { .Some(d) => d <= today, .None => true }
+                    }
+                    if keep {
+                        out.push(std.text.join([keys[i].clone(), ": ", ts[k].text.clone(), "\n"], ""))
+                    }
+                }
+                k += 1u64
+            }
+            i += 1u64
+        }
+        return cli_ok(std.text.join(out, ""))
+    }
+    if cmd == "index" {
+        if args.len() < 2u64 { return cli_err("usage: index <vault> <query...>") }
+        let n = sync_index(args[1].clone())?
+        return cli_ok(std.text.join(["indexed ", std.text.show(n), " notes\n"], ""))
+    }
+    cli_err(std.text.join([usage(), "unknown command: ", cmd, "\n"], ""))
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0u64 {
+            emit(usage())
+            return 1u8
+        }
+        if args[0] == "mcp" {
+            if args.len() < 2u64 {
+                emit("usage: mcp <vault>\n")
+                return 1u8
+            }
+            return try {
+                provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+                    vellum.mcp.serve(args[1].clone())?
+                }
+            } catch { e => 2u8 }
+        }
+        return try {
+            provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+                let r = dispatch(args)?
+                emit(r.output.clone())
+                r.code
+            }
+        } catch { e => 2u8 }
+    }
+}

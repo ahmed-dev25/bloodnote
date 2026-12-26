@@ -1,0 +1,146 @@
+namespace vellum.mcp
+
+// Minimal stdio MCP server for Vellum (JSON-RPC 2.0, newline-delimited).
+// Capabilities requested in package.blood/workspace.blood contain no .Net, so the
+// MCP binary can be sealed: it can read/write the chosen vault only.
+
+pub fn jesc(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
+
+fn ok_raw(id: str, raw: str) -> str {
+    std.text.join(["{\"jsonrpc\":\"2.0\",\"id\":", id.clone(), ",\"result\":", raw.clone(), "}"], "")
+}
+
+fn ok_text(id: str, text: str) -> str {
+    ok_raw(id, std.text.join(["{\"content\":[{\"type\":\"text\",\"text\":\"", jesc(text), "\"}]}"], ""))
+}
+
+fn err_resp(id: str, code: i64, message: str) -> str {
+    std.text.join(["{\"jsonrpc\":\"2.0\",\"id\":", id.clone(), ",\"error\":{\"code\":", std.text.show(code), ",\"message\":\"", jesc(message.clone()), "\"}}"], "")
+}
+
+fn opt_str(args: std.json.Cursor, key: str) -> str {
+    try { args.field(key)?.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+}
+
+fn opt_i64(args: std.json.Cursor, key: str, fallback: i64) -> i64 {
+    try { args.field(key)?.as_i64()? } catch { std.json.Bad { .. } => fallback }
+}
+
+fn json_array(items: [str]) -> str {
+    let parts: Vec<str> = []
+    let i = 0u64
+    while i < items.len() {
+        parts.push(std.text.join(["\"", jesc(items[i].clone()), "\""], ""))
+        i += 1u64
+    }
+    std.text.join(["[", std.text.join(parts, ","), "]"], "")
+}
+
+pub const TOOLS_JSON: str = "[{\"name\":\"vault_list\",\"description\":\"List note keys in the vault\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"search\",\"description\":\"Full-text search over vault notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},{\"name\":\"get\",\"description\":\"Read a note by key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}},{\"name\":\"append\",\"description\":\"Append text to a note, creating it if needed\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"key\",\"text\"]}},{\"name\":\"add_task\",\"description\":\"Append an open task to Inbox, with optional due date YYYY-MM-DD\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"due\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"backlinks\",\"description\":\"List notes that link to a key\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}}]"
+
+pub fn append_to_note(root: str, key: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let existing = if vellum.note_exists(root.clone(), key.clone())? { vellum.read_note(root.clone(), key.clone())? } else { "".clone() }
+    let sep = if existing.is_empty() || existing.ends_with("\n") { "" } else { "\n" }
+    let next = std.text.join([existing, sep, text.clone(), "\n"], "")
+    vellum.write_note(root, key, next)?
+}
+
+pub fn handle_request(vault_root: str, line: str) -> str needs { std.sys.Fs, sql.Db } fails { std.Malformed, std.sys.IoError, sql.Error, std.json.Bad } {
+    let bytes = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(bytes.view_of())
+    // Requests without an id are notifications: no response.
+    let id: str = try { std.text.from_utf8_slice(c.field("id")?.raw()?) ?? "null".clone() } catch { std.json.Bad { .. } => return "".clone() }
+    let method = c.field("method")?.as_str()?
+
+    if method == "initialize" {
+        return ok_raw(id, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"vellum\",\"version\":\"0.1.0\"}}")
+    }
+    if method == "ping" {
+        return ok_raw(id, "{}")
+    }
+    if method == "tools/list" {
+        return ok_raw(id, std.text.join(["{\"tools\":", TOOLS_JSON.clone(), "}"], ""))
+    }
+    if method == "tools/call" {
+        let params = c.field("params")?
+        let name = params.field("name")?.as_str()?
+        let args = params.field("arguments")?
+        if name == "vault_list" {
+            let keys = vellum.scan_markdown(vault_root.clone())?
+            return ok_text(id, std.text.join(["notes:\n", std.text.join(keys, "\n")], ""))
+        }
+        if name == "search" {
+            let query = opt_str(args, "query")
+            let lim = opt_i64(args, "limit", 20i64)
+            let limit = if lim < 1i64 { 1u64 } else { lim.to_u64() }
+            let _ = vellum.cli.sync_index(vault_root)?
+            let hits = vellum.search(query, limit)?
+            let out: Vec<str> = []
+            let i = 0u64
+            while i < hits.len() {
+                out.push(std.text.join([hits[i].key.clone(), " — ", hits[i].title.clone(), "\n", hits[i].snippet.clone(), "\n\n"], ""))
+                i += 1u64
+            }
+            if out.is_empty() { return ok_text(id, "no matches") }
+            return ok_text(id, std.text.join(out, ""))
+        }
+        if name == "get" {
+            let key = vellum.normalize_key(opt_str(args, "key"))?
+            let text = vellum.read_note(vault_root.clone(), key)?
+            return ok_text(id, text)
+        }
+        if name == "append" {
+            let key = vellum.normalize_key(opt_str(args, "key"))?
+            if key.is_empty() { return err_resp(id, -32602i64, "append: empty key") }
+            append_to_note(vault_root.clone(), key.clone(), opt_str(args, "text"))?
+            return ok_text(id, std.text.join(["appended to ", key], ""))
+        }
+        if name == "add_task" {
+            let text = opt_str(args, "text")
+            let due = opt_str(args, "due")
+            let line = if due.is_empty() { std.text.join(["- [ ] ", text], "") } else { std.text.join(["- [ ] ", text, " 📅 ", due], "") }
+            append_to_note(vault_root.clone(), "Inbox".clone(), line)?
+            return ok_text(id, "task added to Inbox")
+        }
+        if name == "backlinks" {
+            let key = vellum.normalize_key(opt_str(args, "key"))?
+            let idx = vellum.index_vault(vault_root.clone())?
+            let edges = vellum.LinkIndex.backlinks(idx, key)
+            let out: Vec<str> = []
+            let i = 0u64
+            while i < edges.len() {
+                out.push(edges[i].source.clone())
+                i += 1u64
+            }
+            return ok_text(id, if out.is_empty() { "no backlinks".clone() } else { std.text.join(out, "\n") })
+        }
+        return err_resp(id, -32601i64, std.text.join(["unknown tool: ", name], ""))
+    }
+    err_resp(id, -32601i64, std.text.join(["unknown method: ", method], ""))
+}
+
+pub fn serve(vault_root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, sql.Db } fails { std.sys.IoError } {
+    let _ = try { vellum.cli.sync_index(vault_root.clone())? } catch { e => 0u64 }
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) ?? 0u64
+        if n == 0u64 { break }
+        let text = chunk.to_str() ?? ""
+        let lines = text.split("\n")
+        let i = 0u64
+        while i < lines.len() {
+            let line = lines[i].trim()
+            if !line.is_empty() {
+                let resp = try { handle_request(vault_root.clone(), line.clone())? } catch { e => err_resp("null".clone(), -32603i64, "internal error") }
+                if !resp.is_empty() {
+                    std.sys.Stdio.write_out(std.bytes.of_str(std.text.join([resp, "\n"], "")).view_of())?
+                }
+            }
+            i += 1u64
+        }
+    }
+    0u8
+}

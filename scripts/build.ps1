@@ -46,8 +46,11 @@ if (-not $VmTests -and $hasClang) {
     New-Item -ItemType Directory -Force -Path (Split-Path $outPath) | Out-Null
     & $blood build vellum.main -o $outPath
     if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
+    $cliPath = Join-Path $root "dist\vellum.com"
+    & $blood build vellum.cli.main -o $cliPath
+    if ($LASTEXITCODE -ne 0) { throw "blood build CLI failed" }
     Write-Host "==> seal check" -ForegroundColor Cyan
-    & (Join-Path $PSScriptRoot "check_seal.ps1") -Binary $outPath
+    & (Join-Path $PSScriptRoot "check_seal.ps1") -Binary $cliPath
 } else {
     Write-Host "==> native build skipped (no clang.exe / -VmTests); VM tests passed." -ForegroundColor Yellow
 }

@@ -1,0 +1,45 @@
+namespace vellum
+
+@tag("native") test "mcp initialize list and notifications" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v")?
+        let init = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")?
+        assert init.contains("\"protocolVersion\"") && init.contains("\"id\":1") && init.contains("vellum")
+        let note = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")?
+        assert note == ""
+        let list = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")?
+        assert list.contains("vault_list") && list.contains("add_task") && list.contains("\"id\":2")
+    }
+}
+
+@tag("native") test "mcp append add_task get backlinks search" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "Notes", "target note")?
+        let r1 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"append\",\"arguments\":{\"key\":\"Inbox\",\"text\":\"hello from mcp [[Notes]]\"}}}")?
+        assert r1.contains("appended to Inbox")
+        assert read_note("v", "Inbox")? == "hello from mcp [[Notes]]\n"
+        let r2 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"add_task\",\"arguments\":{\"text\":\"Ship it\",\"due\":\"2026-12-30\"}}}")?
+        assert r2.contains("task added to Inbox")
+        let inbox = read_note("v", "Inbox")?
+        assert inbox.contains("- [ ] Ship it 📅 2026-12-30")
+        let r3 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get\",\"arguments\":{\"key\":\"Inbox\"}}}")?
+        assert r3.contains("hello from mcp")
+        let r4 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"mcp\"}}}")?
+        assert r4.contains("Inbox")
+        let r5 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"backlinks\",\"arguments\":{\"key\":\"Notes\"}}}")?
+        assert r5.contains("Inbox")
+        let r6 = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"missing_tool\",\"arguments\":{}}}")?
+        assert r6.contains("\"error\"")
+    }
+}
+
+@tag("native") test "mcp vault_list lists markdown keys" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v/Notes")?
+        write_note("v", "Notes/One", "one")?
+        write_note("v", "Two", "two")?
+        let r = vellum.mcp.handle_request("v", "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"vault_list\",\"arguments\":{}}}")?
+        assert r.contains("Notes/One") && r.contains("Two")
+    }
+}

@@ -52,6 +52,10 @@ pub fn scan_markdown(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys
     out
 }
 
+pub fn note_exists(root: str, key: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.exists(note_file_path(root, key))?
+}
+
 pub fn read_note(root: str, key: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.read_text(note_file_path(root, key))?
 }

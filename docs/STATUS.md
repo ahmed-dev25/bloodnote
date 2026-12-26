@@ -12,7 +12,7 @@ Last updated: 2026-12-26
 | **M3** UI shell | 🟡 shell done, sample data only | `app.blood`: `AppState`/`Msg`, title bar, sidebar, editor placeholder, backlinks pane, status bar, dark/light, keyboard shortcuts, headless draw tests (Windows build 1.31 MB). Real vault data + editor not wired yet. |
 | **M4** Live-preview editor | ⬜ not started | Needs `v.editor` + `SharedDocument`, `pkg/md` rendering, `[[` autocomplete, autosave wiring |
 | **M5** Daily notes / tasks views | 🟡 pure logic done | Parsing + views helpers exist; UI views and quick capture not wired |
-| **M6** Headless CLI + sealed MCP | ⬜ not started | `vellum.com` commands, `vellum mcp`, seal check against built binary |
+| **M6** Headless CLI + sealed MCP | ✅ done | `vellum.com` (6.3 MB): `files`, `search`, `read`, `append`, `backlinks`, `tasks`, `daily`, `index`, `mcp`. `vellum mcp <vault>`: initialize, tools/list, vault_list, search, get, append, add_task, backlinks. `check_seal.ps1` passes on the built binary (no `.Net`, no network symbols). 6 native tests. |
 | **M7** NSIS packaging + benchmarks | ⬜ not started | Needs code-signing cert (see `DISTRIBUTION.md`), NSIS script, benchmark harness |
 | **M8** v1 release | ⬜ not started | GitHub Release, community posts |
 
@@ -23,8 +23,8 @@ pwsh -File scripts/test-docker.ps1        # full native suite (Linux container):
 blood test --engine vm --skip-tag native  # pure logic on Windows VM (no native exe launch)
 ```
 
-- Latest run: **72 / 72 passed** (`blood check` clean) — 59 VM tests on Windows, 72 native tests in Docker.
-- Native tests cover: filesystem vault ops, SQLite FTS5 index store, headless UI frame rendering (dark, light, split, palette).
+- Latest run: **77 / 77 passed** natively in Docker (`blood check` clean); 59 pure VM tests on Windows.
+- Native tests cover: filesystem vault ops, SQLite FTS5 index store, headless UI frame rendering (dark, light, split, palette), CLI dispatch, MCP JSON-RPC tools.
 - Pure tests cover: path normalisation, Obsidian short-path resolution, frontmatter, tasks (incl. `📅`/`✅` dates + toggle inversion), wikilink index/backlinks/rename rewriting, vault state machine, search query/tag/phrase/fuzzy/snippets, `pkg/verify` shrinking properties.
 
 ## Known blockers / follow-ups

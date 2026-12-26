@@ -1,0 +1,41 @@
+namespace vellum
+
+@tag("native") test "cli files read append search backlinks daily" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v/Notes")?
+        write_note("v", "Notes/Alpha", "hello world [[Beta]]")?
+        write_note("v", "Beta", "second note with alpha")?
+        let r1 = vellum.cli.dispatch(["files", "v"])?
+        assert r1.code == 0u8
+        assert r1.output.contains("Notes/Alpha") && r1.output.contains("Beta")
+        let r2 = vellum.cli.dispatch(["read", "v", "Notes/Alpha"])?
+        assert r2.output == "hello world [[Beta]]"
+        let r3 = vellum.cli.dispatch(["append", "v", "Notes/Alpha", "more", "text"])?
+        assert r3.code == 0u8
+        assert read_note("v", "Notes/Alpha")? == "hello world [[Beta]]\nmore text\n"
+        let r4 = vellum.cli.dispatch(["search", "v", "alpha"])?
+        assert r4.code == 0u8 && r4.output.contains("Notes/Alpha")
+        let r5 = vellum.cli.dispatch(["backlinks", "v", "Beta"])?
+        assert r5.output.trim() == "Notes/Alpha"
+        let r6 = vellum.cli.dispatch(["daily", "v", "2026-12-26"])?
+        assert r6.output.trim() == "Daily/2026-12-26"
+        assert note_exists("v", "Daily/2026-12-26")?
+        let r7 = vellum.cli.dispatch(["tasks", "v", "2026-12-26"])?
+        assert r7.code == 0u8
+        let r8 = vellum.cli.dispatch(["nope"])?
+        assert r8.code == 1u8 && r8.output.contains("unknown command")
+    }
+}
+
+@tag("native") test "cli tasks lists open tasks and due filter" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "A", "- [ ] late 📅 2026-12-20\n- [ ] future 📅 2027-01-05\n- [x] done\n")?
+        let r = vellum.cli.dispatch(["tasks", "v", "2026-12-26"])?
+        assert r.output.contains("late")
+        assert r.output.contains("future") == false
+        assert r.output.contains("done") == false
+        let r2 = vellum.cli.dispatch(["tasks", "v", "2026-12-19"])?
+        assert r2.output.contains("late") == false
+    }
+}
