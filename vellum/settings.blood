@@ -11,7 +11,10 @@ pub struct Settings {
     pub sidebar_w: u64 = 220u64
     pub preview: bool = false
     pub split: bool = false
-    pub collapsed: Vec<str> = [],
+    pub collapsed: Vec<str> = []
+    pub daily_folder: str = "Daily"
+    pub last_note: str = ""
+    pub last_caret: u64 = 0u64,
 }
 
 pub fn clamp_sidebar_w(w: u64) -> u64 {
@@ -45,6 +48,13 @@ fn value_after(raw: str, key: str) -> Option<str> {
 fn setting_bool(raw: str, key: str, fallback: bool) -> bool {
     match value_after(raw, key) {
         .Some(v) => v == "true",
+        .None => fallback,
+    }
+}
+
+fn setting_str(raw: str, key: str, fallback: str) -> str {
+    match value_after(raw, key) {
+        .Some(v) => v,
         .None => fallback,
     }
 }
@@ -88,7 +98,10 @@ pub fn Settings.parse(raw: str) -> Settings {
         sidebar_w: clamp_sidebar_w(setting_u64(raw.clone(), "sidebar_w", 220u64))
         preview: setting_bool(raw.clone(), "preview", false)
         split: setting_bool(raw.clone(), "split", false)
-        collapsed: setting_list(raw, "collapsed"),
+        collapsed: setting_list(raw, "collapsed")
+        daily_folder: setting_str(raw, "daily_folder", "Daily")
+        last_note: setting_str(raw, "last_note", "")
+        last_caret: setting_u64(raw, "last_caret", 0u64),
     }
 }
 
@@ -100,11 +113,14 @@ pub fn Settings.to_json(s: Settings) -> str {
     parts.push(std.text.join(["\"preview\": ", if s.preview { "true" } else { "false" }], ""))
     parts.push(std.text.join(["\"split\": ", if s.split { "true" } else { "false" }], ""))
     parts.push(std.text.join(["\"collapsed\": ", vellum.mcp.json_array(s.collapsed.view_of())], ""))
+    parts.push(std.text.join(["\"daily_folder\": \"", vellum.mcp.jesc(s.daily_folder.clone()), "\""], ""))
+    parts.push(std.text.join(["\"last_note\": \"", vellum.mcp.jesc(s.last_note.clone()), "\""], ""))
+    parts.push(std.text.join(["\"last_caret\": ", std.text.show(s.last_caret)], ""))
     std.text.join(["{", std.text.join(parts, ", "), "}"], "")
 }
 
 pub fn settings_of(s: AppState) -> Settings {
-    Settings { dark: s.dark, sidebar: s.sidebar, sidebar_w: clamp_sidebar_w(s.sidebar_w), preview: s.preview, split: s.split, collapsed: s.collapsed.clone() }
+    Settings { dark: s.dark, sidebar: s.sidebar, sidebar_w: clamp_sidebar_w(s.sidebar_w), preview: s.preview, split: s.split, collapsed: s.collapsed.clone(), daily_folder: s.daily_folder.clone(), last_note: s.last_note.clone(), last_caret: s.last_caret }
 }
 
 pub fn Settings.apply_to(st: Settings, mut s: AppState) {
@@ -114,6 +130,9 @@ pub fn Settings.apply_to(st: Settings, mut s: AppState) {
     s.preview = st.preview
     s.split = st.split
     s.collapsed = st.collapsed.clone()
+    s.daily_folder = if st.daily_folder.trim().is_empty() { "Daily" } else { st.daily_folder.trim().clone() }
+    s.last_note = st.last_note.clone()
+    s.last_caret = st.last_caret
 }
 
 pub fn settings_file(dir: str) -> str {

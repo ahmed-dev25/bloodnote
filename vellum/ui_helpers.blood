@@ -1,0 +1,230 @@
+namespace vellum
+
+// Pure helpers for the navigation/editing batch: quick-switch fuzzy hits,
+// task-tab filtering and due sorting, line offsets for jump-to-line, list
+// continuation on Enter, and the document outline. No host access, no allocation
+// in draw paths (results are cached by the caller).
+
+struct QsHit {
+    score: u64,
+    idx: u64,
+}
+
+// Notes matching `raw` by fuzzy title/key match. An empty query lists the first
+// `limit` notes in vault order. Prefix matches rank above substring/fuzzy ones;
+// ties prefer the shorter title, then alphabetical order.
+pub fn quick_switch_hits(notes: [NoteSummary], raw: str, limit: u64) -> Vec<NoteSummary> fails { std.Malformed } {
+    let out: Vec<NoteSummary> = []
+    let q = ascii_lower(raw.trim().clone())?
+    if q.is_empty() {
+        let i = 0u64
+        while i < notes.len() && (limit == 0u64 || out.len() < limit) {
+            out.push(NoteSummary { key: notes[i].key.clone(), title: notes[i].title.clone() })
+            i += 1u64
+        }
+        return out
+    }
+    let hits: Vec<QsHit> = []
+    let i = 0u64
+    while i < notes.len() {
+        let title_low = ascii_lower(notes[i].title.clone())?
+        let key_low = ascii_lower(notes[i].key.clone())?
+        let best: Option<u64> = .None
+        if title_low == q {
+            best = .Some(1000u64)
+        } else if title_low.starts_with(q.clone()) {
+            best = .Some(700u64 + q.len())
+        } else if key_low.starts_with(q.clone()) {
+            best = .Some(600u64 + q.len())
+        } else {
+            let ft = fuzzy_score(q.clone(), title_low)?
+            match ft {
+                .Some(v) => best = .Some(200u64 + v),
+                .None => {
+                    let fk = fuzzy_score(q.clone(), key_low)?
+                    match fk {
+                        .Some(v) => best = .Some(100u64 + v),
+                        .None => {}
+                    }
+                }
+            }
+        }
+        match best {
+            .Some(sc) => hits.push(QsHit { score: sc, idx: i }),
+            .None => {}
+        }
+        i += 1u64
+    }
+    hits.sort_by(|a: QsHit, b: QsHit| -> std.Ordering {
+        let ta = ascii_lower(notes[a.idx].title.clone()) ?? ""
+        let tb = ascii_lower(notes[b.idx].title.clone()) ?? ""
+        if a.score > b.score { return .Less }
+        if a.score < b.score { return .Greater }
+        if ta.len() < tb.len() { return .Less }
+        if ta.len() > tb.len() { return .Greater }
+        if ta < tb { .Less } else if ta > tb { .Greater } else { .Equal }
+    })
+    let k = 0u64
+    while k < hits.len() && (limit == 0u64 || out.len() < limit) {
+        let ix = hits[k].idx
+        out.push(NoteSummary { key: notes[ix].key.clone(), title: notes[ix].title.clone() })
+        k += 1u64
+    }
+    out
+}
+
+// Task view tabs: 0 = All open tasks, 1 = Inbox only, 2 = Today (due on or
+// before `today`, or undated). `today` may be empty in which case tab 2 = all.
+pub fn task_tab_items(tasks: [TaskItem], tab: u8, today: str) -> Vec<TaskItem> {
+    let out: Vec<TaskItem> = []
+    let i = 0u64
+    while i < tasks.len() {
+        let t = tasks[i]
+        let keep = if tab == 1u8 {
+            t.key == "Inbox"
+        } else if tab == 2u8 && !today.is_empty() {
+            match t.due {
+                .Some(d) => d <= today,
+                .None => true,
+            }
+        } else {
+            true
+        }
+        if keep {
+            out.push(TaskItem { key: t.key.clone(), line: t.line, check_at: t.check_at, text: t.text.clone(), due: t.due.clone() })
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Open tasks sorted by due date ascending (undated last), then by note key, then
+// by source line. Stable and deterministic.
+pub fn sort_tasks_due(tasks: [TaskItem]) -> Vec<TaskItem> {
+    let out: Vec<TaskItem> = []
+    let i = 0u64
+    while i < tasks.len() {
+        let t = tasks[i]
+        out.push(TaskItem { key: t.key.clone(), line: t.line, check_at: t.check_at, text: t.text.clone(), due: t.due.clone() })
+        i += 1u64
+    }
+    out.sort_by(|a: TaskItem, b: TaskItem| -> std.Ordering {
+        let da = match a.due {
+            .Some(d) => d.clone(),
+            .None => "9999-99-99",
+        }
+        let db = match b.due {
+            .Some(d) => d.clone(),
+            .None => "9999-99-99",
+        }
+        if da < db { return .Less }
+        if da > db { return .Greater }
+        if a.key < b.key { return .Less }
+        if a.key > b.key { return .Greater }
+        if a.line < b.line { .Less } else if a.line > b.line { .Greater } else { .Equal }
+    })
+    out
+}
+
+// Byte offset of the start of 0-based `line` (clamped to the text length).
+pub fn line_offset(text: str, line: u64) -> u64 {
+    let cur = 0u64
+    let pos = 0u64
+    while cur < line && pos < text.len() {
+        if text.byte(pos) == 10u8 { cur += 1u64 }
+        pos += 1u64
+    }
+    pos
+}
+
+fn line_indent(line: str) -> str {
+    let i = 0u64
+    while i < line.len() && (line.byte(i) == 32u8 || line.byte(i) == 9u8) { i += 1u64 }
+    line[0u64..i].clone()
+}
+
+// (number, prefix length including ". ") when `s` starts with digits + ". ".
+fn ordered_marker(s: str) -> Option<(u64, u64)> {
+    let i = 0u64
+    while i < s.len() && s.byte(i) >= 48u8 && s.byte(i) <= 57u8 && i < 9u64 { i += 1u64 }
+    if i == 0u64 { return .None }
+    if i + 1u64 < s.len() && s.byte(i) == 46u8 && s.byte(i + 1u64) == 32u8 {
+        return .Some((std.num.parse_u64(s[0u64..i].clone()) ?? 0u64, i + 2u64))
+    }
+    .None
+}
+
+// Text that Enter should insert after a newline to continue a list / task /
+// quote line ("" when the line is not a list item). Tasks always continue
+// unchecked; ordered lists increment their number.
+pub fn list_continuation(line: str) -> str {
+    let ind = line_indent(line.clone())
+    let body = line[ind.len()..line.len()].clone()
+    if body.starts_with("- [ ] ") || body.starts_with("- [x] ") || body.starts_with("- [X] ") {
+        return std.text.join([ind.clone(), "- [ ] "], "")
+    }
+    if body.starts_with("* [ ] ") || body.starts_with("* [x] ") || body.starts_with("* [X] ") {
+        return std.text.join([ind.clone(), "* [ ] "], "")
+    }
+    if body.starts_with("- ") { return std.text.join([ind.clone(), "- "], "") }
+    if body.starts_with("* ") { return std.text.join([ind.clone(), "* "], "") }
+    if body.starts_with("+ ") { return std.text.join([ind.clone(), "+ "], "") }
+    if body.starts_with("> ") { return std.text.join([ind.clone(), "> "], "") }
+    match ordered_marker(body.clone()) {
+        .Some(pair) => std.text.join([ind.clone(), std.text.show(pair.0 + 1u64), ". "], ""),
+        .None => "",
+    }
+}
+
+// True when the line holds only its list marker (Enter should end the list).
+pub fn list_line_is_empty(line: str) -> bool {
+    let ind = line_indent(line.clone())
+    let body = line[ind.len()..line.len()].clone()
+    if body == "- [ ] " || body == "- [x] " || body == "- [X] " || body == "* [ ] " || body == "* [x] " || body == "* [X] " {
+        return true
+    }
+    if body == "- " || body == "* " || body == "+ " || body == "> " {
+        return true
+    }
+    match ordered_marker(body.clone()) {
+        .Some(pair) => body.len() == pair.1,
+        .None => false,
+    }
+}
+
+pub struct OutlineItem {
+    pub level: u64,
+    pub text: str,
+    pub line: u64,
+    pub offset: u64,
+}
+
+// ATX headings (# .. ######) of a note, skipping YAML frontmatter, with their
+// 0-based line index and byte offset for jump-to-heading.
+pub fn outline(src: str) -> Vec<OutlineItem> {
+    let out: Vec<OutlineItem> = []
+    let fm = Frontmatter.parse(src.clone())
+    let base = if fm.has { fm.body_start } else { 0u64 }
+    let line_no = 0u64
+    let bi = 0u64
+    while bi < base && bi < src.len() {
+        if src.byte(bi) == 10u8 { line_no += 1u64 }
+        bi += 1u64
+    }
+    let pos = base
+    while pos < src.len() {
+        let e = try { src.find_from("\n", pos)? } catch { e2 => src.len() }
+        if e > pos {
+            let t = src[pos..e].trim().clone()
+            let n = 0u64
+            while n < t.len() && n < 6u64 && t.byte(n) == 35u8 { n += 1u64 }
+            if n >= 1u64 && n <= 6u64 && n < t.len() && t.byte(n) == 32u8 {
+                out.push(OutlineItem { level: n, text: t[n + 1u64..t.len()].trim().clone(), line: line_no, offset: pos })
+            }
+        }
+        if e >= src.len() { break }
+        pos = e + 1u64
+        line_no += 1u64
+    }
+    out
+}

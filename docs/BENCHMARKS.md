@@ -113,6 +113,8 @@ These numbers move with machine load: the same binary measured 0.92 s / 1.16 s e
 | Typing frame: insert one character into the 20,000-line note, then redraw | 23,990 / 22,694 | 23 | ~43 |
 
 Compared with the previous round (8.2 / 8.1 / 48 ms), the full frame and typing frame roughly halved after the `blood lint --fix` pass (fewer string clones per frame/edit) and with a quieter machine; run-to-run variance on this laptop is significant, so treat these as the latest observations. The typing frame on a 20k-line note is still ~23 ms (needs editor text virtualization to approach 1 ms). Not measured: native GPU present cost, scroll frames, 60,000-line note in the editor.
+
+**Re-measured 2026-12-27 after the navigation/editing batch** (quick switch + cached palette hits, task tabs, outline, list continuation, duplicate/templates, `first_frame_us` set so the bench draws the steady-state sidebar): `frame_full_us` 6,968 / 6,820, `frame_palette_us` 6,865 / 6,732, `edit_frame_us` 22,741 / 22,602 (two runs, same fixture and method). Full and palette frames are unchanged within noise. The typing frame is also unchanged (~23 ms); four earlier runs the same day measured ~32 ms while the machine was busy, and two later runs returned to 23–24 ms, so run-to-run variance on this laptop is larger than any difference the batch introduced. Per-frame palette work is now a cache hit (`sync_turn` rebuilds `g.hits` only when the query, mode or vault contents change).
 ## Measured: 2026-12-27, native in-app timing (`VELLUM_STATS=1`) and idle CPU
 
 Set `VELLUM_STATS=1` and Vellum writes `%LOCALAPPDATA%\Vellum\stats.txt` on exit:

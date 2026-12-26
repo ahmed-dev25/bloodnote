@@ -1,0 +1,224 @@
+namespace vellum
+
+// Tests for the navigation/editing batch wired through the GUI: Ctrl+O quick
+// switch with cached hits, task tabs + jump-to-line + toggle-from-list, list
+// continuation and Tab indent, duplicate note, templates, configurable daily
+// folder, heading outline jump and the external-conflict flag.
+
+priv fn bt_draw(g: Gui, mut v: ui.View<Msg>) {
+    gui_draw(g, mut v)
+}
+
+@tag("native") test "quick switch opens with Ctrl+O state, caches fuzzy hits, and Enter opens the picked hit" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "inbox")?
+        write_note("v", "Projects/Kickoff", "kick")?
+        write_note("v", "Reading", "read")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, bt_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleQuickSwitch, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.palette_open && g.app.palette_mode == 1u8
+        sync_turn(mut g, 1000u64)
+        // empty query lists up to 8 notes in vault order
+        assert g.hits.len() == 3u64
+        let _ = ui.dispatch_with(mut w, mut g, .SearchChanged("kick"), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1100u64)
+        assert g.hits.len() == 1u64 && g.hits[0u64].key == "Projects/Kickoff"
+        // hits are cached: syncing again without changes keeps the same list
+        sync_turn(mut g, 1200u64)
+        assert g.hits.len() == 1u64
+        // Enter (OpenHit) opens the highlighted quick-switch hit and closes the palette
+        let _ = ui.dispatch_with(mut w, mut g, .OpenHit, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Projects/Kickoff"
+        assert !g.app.palette_open
+        assert g.editor.text() == "kick"
+        // Ctrl+O toggles the quick switcher closed when it is already open
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleQuickSwitch, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.palette_open && g.app.palette_mode == 1u8
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleQuickSwitch, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.palette_open
+        // Ctrl+P resets back to search mode with an empty query
+        let _ = ui.dispatch_with(mut w, mut g, .TogglePalette, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.palette_open && g.app.palette_mode == 0u8 && g.app.query.is_empty()
+    }
+}
+
+@tag("native") test "task list: tabs filter, OpenTask jumps to the task line, CompleteTask toggles on disk" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Inbox", "# Inbox\n- [ ] inbox task\n")?
+        write_note("v", "Work", "# Work\nline one\n- [ ] work task ?? 2026-12-20\n- [ ] future task ?? 2027-01-05\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, bt_draw)
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleTasks, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        sync_turn(mut g, 1000u64)
+        assert g.tasks_cache.len() == 3u64
+        // tab state is pure
+        let _ = ui.dispatch_with(mut w, mut g, .TaskTab(1u8), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.tasks_tab == 1u8
+        let inbox_only = task_tab_items(g.tasks_cache.view_of(), g.app.tasks_tab, g.today.clone())
+        assert inbox_only.len() == 1u64 && inbox_only[0u64].key == "Inbox"
+        // Today = due on/before today, or undated (the 2027 task is excluded)
+        let today_items = task_tab_items(g.tasks_cache.view_of(), 2u8, g.today.clone())
+        assert today_items.len() == 2u64
+        let has_future = false
+        let ti = 0u64
+        while ti < today_items.len() {
+            if today_items[ti].text == "future task" { has_future = true }
+            ti += 1u64
+        }
+        assert !has_future
+        // sort by due: dated first, undated last
+        let sorted = sort_tasks_due(g.tasks_cache.view_of())
+        // task text keeps the inline due marker; the due sort puts it first
+        assert sorted[0u64].key == "Work" && sorted[0u64].text.starts_with("work task")
+        let work_ix = 0u64
+        // back to the All tab; the task list indexes the sorted/shown rows
+        let _ = ui.dispatch_with(mut w, mut g, .TaskTab(0u8), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        // OpenTask jumps to the note and places the caret on the task line
+        let _ = ui.dispatch_with(mut w, mut g, .OpenTask(work_ix), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Work"
+        let caret = g.editor.selection().caret
+        assert g.editor.text()[caret..caret + 7u64].clone() == "- [ ] w"
+        // CompleteTask toggles that task on disk and reloads the open buffer
+        let _ = ui.dispatch_with(mut w, mut g, .CompleteTask(work_ix), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert read_note("v", "Work")?.contains("- [x] work task ?? 2026-12-20")
+        assert g.editor.text().contains("- [x] work task")
+        assert g.app.status == "toggled task"
+    }
+}
+
+@tag("native") test "typing helpers: Enter continues lists and ends on empty markers; Tab indents and Shift+Tab outdents" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        write_note("v", "Note", "- [ ] one")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, bt_draw)
+        w.input_with(mut g, .Focus(body_field()), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = EditorDoc.set_selection(mut g.editor, 9u64, 9u64)
+        let enter = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 13, b: 0, t_ns: 1u64 }
+        let _ = editor_key(mut w, mut g, 0u64, enter)
+        assert g.editor.text() == "- [ ] one\n- [ ] "
+        // Enter on the empty marker removes it instead of continuing
+        let _ = editor_key(mut w, mut g, 0u64, enter)
+        assert g.editor.text() == "- [ ] one\n"
+        // typing "- item" then Enter continues with "- "
+        let _ = EditorDoc.type_text(mut w, mut g.editor, "- item")
+        let _ = editor_key(mut w, mut g, 0u64, enter)
+        assert g.editor.text().ends_with("- item\n- ")
+        // Tab inserts two spaces at the caret
+        let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 9, b: 0, t_ns: 2u64 }
+        let stab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 2u32, a: 9, b: 0, t_ns: 3u64 }
+        let _ = editor_key(mut w, mut g, 0u64, tab)
+        assert g.editor.text().ends_with("\n-   ")
+        // Shift+Tab outdents a line that starts with two spaces (caret anywhere on it)
+        let _ = EditorDoc.type_text(mut w, mut g.editor, "\n  indented")
+        let _ = editor_key(mut w, mut g, 0u64, stab)
+        assert g.editor.text().ends_with("\nindented")
+    }
+}
+
+@tag("native") test "duplicate note, template insertion with placeholders, and daily folder setting" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "alpha body")?
+        write_note("v", "Templates/Meeting", "---\ntitle: {{title}}\n---\n# {{title}} on {{date}}\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        std.sys.Fs.make_dir_all("data")?
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, bt_draw)
+        // Select Alpha explicitly (vault order may be filesystem-dependent)
+        let alpha_ix = index_of_key(g.app.notes.view_of(), "Alpha") ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(alpha_ix), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Alpha"
+        // Duplicate creates "<key> copy" and opens it
+        let _ = ui.dispatch_with(mut w, mut g, .DuplicateNote, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Alpha copy"
+        assert read_note("v", "Alpha copy")? == "alpha body"
+        assert g.app.status == "duplicated to Alpha copy"
+        // Template insertion expands {{title}} and {{date}} at the caret
+        let _ = EditorDoc.set_selection(mut g.editor, 0u64, 0u64)
+        let _ = ui.dispatch_with(mut w, mut g, .InsertTemplate("Templates/Meeting"), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let txt = g.editor.text()
+        assert txt.contains("# Alpha copy on ")
+        assert txt.contains(today_string())
+        assert !txt.contains("{{title}}")
+        // Configurable daily folder: persisted in settings and used by OpenDaily
+        let _ = ui.dispatch_with(mut w, mut g, .SetDailyFolder("Journal"), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.daily_folder == "Journal"
+        let st = load_settings("data")
+        assert st.daily_folder == "Journal"
+        let _ = ui.dispatch_with(mut w, mut g, .OpenDaily, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        // creates Journal/<today>.md (custom folder) rather than Daily/
+        let expect_key = std.text.join(["Journal/", today_string()], "")
+        assert g.app.selected_key() == expect_key
+        let exists = try { note_exists("v", expect_key.clone())? } catch { e => false }
+        assert exists
+    }
+}
+
+@tag("native") test "outline cache drives jump-to-heading and dirty external edits raise the conflict flag" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "# Top\nbody\n## Second\ntext\n")?
+        let s = load_state("v")
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data"
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, bt_draw)
+        sync_turn(mut g, 1000u64)
+        assert g.outline_cache.len() == 2u64
+        assert g.outline_cache[1u64].text == "Second"
+        // jumping to the second heading moves the caret to its byte offset
+        let _ = ui.dispatch_with(mut w, mut g, .SetCaretAt(g.outline_cache[1u64].offset), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        let caret = g.editor.selection().caret
+        assert caret == 11u64 && g.editor.text()[caret..caret + 2u64].clone() == "##"
+        // clean buffer + external edit -> reloads, no conflict
+        write_note("v", "Note", "# Top\nbody\n## Second\ntext changed\n")?
+        rescan_vault(mut g)
+        assert !g.app.external_conflict
+        assert g.app.status == "reloaded from disk"
+        process_pending(mut w, mut g)
+        // dirty buffer + external edit -> conflict flag is raised and the buffer is kept
+        w.input_with(mut g, .Focus(body_field()), bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = EditorDoc.insert(mut w, mut g.editor, 0u64, "local ")
+        sync_turn(mut g, 2000u64)
+        write_note("v", "Note", "outside edit")?
+        rescan_vault(mut g)
+        assert g.app.external_conflict
+        assert g.editor.text().starts_with("local ")
+        // ReloadNote discards the buffer and clears the conflict flag
+        let _ = ui.dispatch_with(mut w, mut g, .ReloadNote, bt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert !g.app.external_conflict && g.editor.text() == "outside edit"
+    }
+}

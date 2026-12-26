@@ -4,17 +4,19 @@ namespace vellum
 // sidebar width clamping and the file helpers on MemFs.
 
 test "settings to_json and parse round-trip every field" {
-    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["Projects", "Daily"] }
+    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["Projects", "Daily"], daily_folder: "Journal", last_note: "Notes/Alpha", last_caret: 42u64 }
     let json = st.to_json()
     assert json.starts_with("{") && json.ends_with("}")
     let back = Settings.parse(json)
     assert back.dark == false && back.sidebar == false && back.sidebar_w == 300u64
     assert back.preview && back.split
     assert back.collapsed.len() == 2u64 && back.collapsed[0u64] == "Projects" && back.collapsed[1u64] == "Daily"
+    assert back.daily_folder == "Journal" && back.last_note == "Notes/Alpha" && back.last_caret == 42u64
     // defaults survive a round-trip too
     let d = Settings {}
     let d2 = Settings.parse(d.to_json())
     assert d2.dark && d2.sidebar && d2.sidebar_w == 220u64 && !d2.preview && !d2.split && d2.collapsed.len() == 0u64
+    assert d2.daily_folder == "Daily" && d2.last_note.is_empty() && d2.last_caret == 0u64
     // empty collapsed list
     let e = Settings { collapsed: [] }
     assert Settings.parse(e.to_json()).collapsed.len() == 0u64
@@ -24,7 +26,7 @@ test "settings parse tolerates missing, unknown and malformed fields" {
     let partial = Settings.parse("{\"dark\": false}")
     assert !partial.dark && partial.sidebar && partial.sidebar_w == 220u64 && !partial.preview
     let weird = Settings.parse("not json at all")
-    assert weird.dark && weird.sidebar && weird.sidebar_w == 220u64
+    assert weird.dark && weird.sidebar && weird.sidebar_w == 220u64 && weird.daily_folder == "Daily"
     let empty = Settings.parse("")
     assert empty.dark && empty.sidebar
     let extra = Settings.parse("{\"unknown\": 5, \"sidebar_w\": 999, \"dark\": true}")
@@ -40,11 +42,17 @@ test "settings parse tolerates missing, unknown and malformed fields" {
 
 test "settings apply_to copies every field onto AppState" {
     let s = AppState {}
-    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["X"] }
+    let st = Settings { dark: false, sidebar: false, sidebar_w: 300u64, preview: true, split: true, collapsed: ["X"], daily_folder: "Notes/Daily" }
     st.apply_to(mut s)
     assert !s.dark && !s.sidebar && s.sidebar_w == 300u64 && s.preview && s.split && s.collapsed.len() == 1u64
+    assert s.daily_folder == "Notes/Daily"
     let back = settings_of(s)
-    assert back.sidebar_w == 300u64 && back.collapsed[0u64] == "X"
+    assert back.sidebar_w == 300u64 && back.collapsed[0u64] == "X" && back.daily_folder == "Notes/Daily"
+    // an empty daily folder falls back to "Daily"
+    let st2 = Settings { daily_folder: "  " }
+    let s2 = AppState {}
+    st2.apply_to(mut s2)
+    assert s2.daily_folder == "Daily"
 }
 
 @tag("native") test "settings load and save through the data directory on MemFs" {
@@ -53,11 +61,12 @@ test "settings apply_to copies every field onto AppState" {
         // missing file -> defaults
         let d = load_settings("data")
         assert d.dark && d.sidebar && d.sidebar_w == 220u64
-        let s = AppState { dark: false, sidebar: true, sidebar_w: 260u64, preview: true, split: false, collapsed: ["Inbox"] }
+        let s = AppState { dark: false, sidebar: true, sidebar_w: 260u64, preview: true, split: false, collapsed: ["Inbox"], daily_folder: "Journal", last_note: "Inbox", last_caret: 7u64 }
         save_settings("data", s)
         let back = load_settings("data")
         assert !back.dark && back.sidebar && back.sidebar_w == 260u64 && back.preview && !back.split
         assert back.collapsed.len() == 1u64 && back.collapsed[0u64] == "Inbox"
+        assert back.daily_folder == "Journal" && back.last_note == "Inbox" && back.last_caret == 7u64
         // an empty data dir is a silent no-op
         save_settings("", s)
         assert load_settings("").sidebar_w == 220u64

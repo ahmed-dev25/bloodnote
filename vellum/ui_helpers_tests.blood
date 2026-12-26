@@ -1,0 +1,108 @@
+namespace vellum
+
+// Tests for ui_helpers.blood: quick switch, task tabs/sort, line offsets, list
+// continuation rules and the outline parser.
+
+fn uh_notes() -> Vec<NoteSummary> {
+    [
+        NoteSummary { key: "Projects/Kickoff", title: "Kickoff Plan" },
+        NoteSummary { key: "Inbox", title: "Inbox" },
+        NoteSummary { key: "Daily/2026-12-26", title: "2026-12-26" },
+        NoteSummary { key: "Reading", title: "Reading List" },
+    ]
+}
+
+test "quick_switch_hits ranks exact, prefix, and fuzzy matches and lists all for empty query" {
+    let notes = uh_notes()
+    let all = quick_switch_hits(notes.view_of(), "", 2u64)?
+    assert all.len() == 2u64 && all[0u64].key == "Projects/Kickoff"
+    let exact = quick_switch_hits(notes.view_of(), "inbox", 5u64)?
+    assert exact.len() == 1u64 && exact[0u64].key == "Inbox"
+    let prefix = quick_switch_hits(notes.view_of(), "read", 5u64)?
+    assert prefix.len() == 1u64 && prefix[0u64].title == "Reading List"
+    // title prefix beats key prefix and fuzzy
+    let kic = quick_switch_hits(notes.view_of(), "kick", 5u64)?
+    assert kic.len() == 1u64 && kic[0u64].key == "Projects/Kickoff"
+    // fuzzy match across words in the title
+    let rl = quick_switch_hits(notes.view_of(), "rlist", 5u64)?
+    assert rl.len() == 1u64 && rl[0u64].title == "Reading List"
+    // no match -> empty
+    assert quick_switch_hits(notes.view_of(), "zzzz", 5u64)?.len() == 0u64
+    // the key itself is searched too
+    let daily = quick_switch_hits(notes.view_of(), "daily/2026", 5u64)?
+    assert daily.len() == 1u64 && daily[0u64].key == "Daily/2026-12-26"
+}
+
+fn uh_task(key: str, line: u64, text: str, due: Option<str>) -> TaskItem {
+    TaskItem { key: key.clone(), line: line, check_at: 0u64, text: text.clone(), due: due.clone() }
+}
+
+test "task_tab_items filters All / Inbox / Today and sort_tasks_due orders by due then key" {
+    let tasks: Vec<TaskItem> = [
+        uh_task("Work", 0u64, "late", .Some("2026-12-20")),
+        uh_task("Inbox", 0u64, "inbox task", .None),
+        uh_task("Work", 3u64, "future", .Some("2027-01-05")),
+        uh_task("Inbox", 2u64, "inbox due", .Some("2026-12-21")),
+    ]
+    assert task_tab_items(tasks.view_of(), 0u8, "2026-12-26").len() == 4u64
+    let inbox = task_tab_items(tasks.view_of(), 1u8, "2026-12-26")
+    assert inbox.len() == 2u64 && inbox[0u64].key == "Inbox" && inbox[1u64].text == "inbox due"
+    let today = task_tab_items(tasks.view_of(), 2u8, "2026-12-26")
+    assert today.len() == 3u64
+    // empty today string -> tab 2 behaves like All
+    assert task_tab_items(tasks.view_of(), 2u8, "").len() == 4u64
+    let sorted = sort_tasks_due(tasks.view_of())
+    assert sorted.len() == 4u64
+    assert sorted[0u64].text == "late" && sorted[1u64].text == "inbox due"
+    // later due dates follow; undated tasks come last
+    assert sorted[2u64].key == "Work" && sorted[2u64].text == "future"
+    assert sorted[3u64].key == "Inbox" && sorted[3u64].text == "inbox task"
+}
+
+test "line_offset finds the start byte of each line and clamps past the end" {
+    let text = "one\ntwo\nthree"
+    assert line_offset(text, 0u64) == 0u64
+    assert line_offset(text, 1u64) == 4u64
+    assert line_offset(text, 2u64) == 8u64
+    assert line_offset(text, 3u64) == 13u64
+    assert line_offset(text, 99u64) == 13u64
+    assert line_offset("", 2u64) == 0u64
+}
+
+test "list_continuation continues tasks, bullets, quotes and ordered lists" {
+    assert list_continuation("- [ ] buy milk") == "- [ ] "
+    assert list_continuation("- [x] done item") == "- [ ] "
+    assert list_continuation("  - [ ] indented") == "  - [ ] "
+    assert list_continuation("- plain bullet") == "- "
+    assert list_continuation("* star bullet") == "* "
+    assert list_continuation("+ plus bullet") == "+ "
+    assert list_continuation("> quoted") == "> "
+    assert list_continuation("1. first") == "2. "
+    assert list_continuation("  9. ninth") == "  10. "
+    assert list_continuation("ordinary text") == ""
+    assert list_continuation("# heading") == ""
+    // empty-marker detection (Enter should end the list instead of continuing)
+    assert list_line_is_empty("- [ ] ")
+    assert list_line_is_empty("  - [x] ")
+    assert list_line_is_empty("- ")
+    assert list_line_is_empty("1. ")
+    assert !list_line_is_empty("- [ ] real")
+    assert !list_line_is_empty("1. real")
+    assert !list_line_is_empty("plain")
+}
+
+test "outline lists ATX headings with line and byte offsets, skipping frontmatter" {
+    let src = "---\ntitle: X\n---\n# Title\nbody text\n## Section A\n### Deep\nnot # a heading\n## Section B"
+    let ol = outline(src.clone())
+    assert ol.len() == 4u64
+    assert ol[0u64].level == 1u64 && ol[0u64].text == "Title" && ol[0u64].line == 3u64
+    assert src.byte(ol[0u64].offset) == 35u8
+    assert ol[1u64].level == 2u64 && ol[1u64].text == "Section A" && ol[1u64].line == 5u64
+    assert ol[2u64].level == 3u64 && ol[2u64].text == "Deep"
+    assert ol[3u64].text == "Section B" && ol[3u64].line == 8u64
+    // offset points exactly at the heading start
+    assert src[ol[3u64].offset..ol[3u64].offset + 10u64].clone() == "## Section"
+    assert outline("# only").len() == 1u64
+    assert outline("no headings").len() == 0u64
+    assert outline("#no-space").len() == 0u64
+}
