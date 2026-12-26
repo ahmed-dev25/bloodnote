@@ -1,0 +1,49 @@
+namespace vellum
+
+test "query parses terms, tag and quoted phrase" {
+    let q = Query.parse("alpha beta tag:#work \"exact phrase\"")
+    assert q.terms.len() == 2u64
+    assert q.terms[0] == "alpha" && q.terms[1] == "beta"
+    assert q.tag == .Some("work")
+    assert q.phrase == .Some("exact phrase")
+    assert Query.is_empty(q) == false
+    assert Query.is_empty(Query.parse("   "))
+}
+
+test "query matches across filename and body case-insensitively" {
+    let q = Query.parse("meeting notes")
+    assert Query.matches(q, "Projects/Kickoff", "Meeting notes for the kickoff")?
+    assert Query.matches(q, "Meeting Notes", "nothing here")?
+    assert Query.matches(q, "Other", "no match")? == false
+}
+
+test "query tag filter uses frontmatter tags and inline hashtags" {
+    let q = Query.parse("tag:#work")
+    assert Query.matches(q, "A", "---\ntags: [work, urgent]\n---\nbody")?
+    assert Query.matches(q, "A", "body with #work inline")?
+    assert Query.matches(q, "A", "body with #workshop inline")? == false
+    assert Query.matches(q, "A", "no tags")? == false
+}
+
+test "query quoted phrase requires exact phrase" {
+    let q = Query.parse("\"kickoff meeting\"")
+    assert Query.matches(q, "A", "the kickoff meeting is today")?
+    assert Query.matches(q, "A", "meeting kickoff")? == false
+}
+
+test "fuzzy score matches subsequences and prefers boundaries" {
+    assert fuzzy_score("kof", "Projects/Kickoff")?.is_some()
+    assert fuzzy_score("xyz", "Projects/Kickoff")? == .None
+    assert fuzzy_score("", "anything")? == .Some(0u64)
+    let boundary = fuzzy_score("kick", "Kickoff")? ?? 0u64
+    let scattered = fuzzy_score("kick", "kkxixcxyxkx")? ?? 0u64
+    assert boundary > scattered
+}
+
+test "snippet returns context around first match" {
+    let text = "the quick brown fox jumps over the lazy dog"
+    let s = snippet(text, "BROWN", 5u64)?
+    assert s == .Some("uick brown fox")
+    assert snippet(text, "missing", 5u64)? == .None
+    assert snippet(text, "", 5u64)? == .None
+}

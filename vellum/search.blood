@@ -1,0 +1,153 @@
+namespace vellum
+
+// Pure query parsing and matching for the command palette and vault search.
+// The SQLite FTS5 index (M2 disk layer) will call these helpers for filtering and
+// highlighting, so the semantics are unit-tested here without disk access.
+
+pub struct Query {
+    pub terms: Vec<str>,
+    pub tag: Option<str>,
+    pub phrase: Option<str>,
+}
+
+pub fn Query.parse(raw: str) -> Query {
+    let terms: Vec<str> = []
+    let tag: Option<str> = .None
+    let phrase: Option<str> = .None
+    let trimmed = raw.trim()
+
+    // Extract first double-quoted phrase, if any.
+    let qa = trimmed.find("\"") ?? trimmed.len()
+    if qa < trimmed.len() {
+        let rest = trimmed[qa + 1u64..trimmed.len()].clone()
+        let qb = rest.find("\"") ?? rest.len()
+        if qb < rest.len() {
+            let p = rest[0u64..qb].trim().clone()
+            if !p.is_empty() { phrase = .Some(p) }
+        }
+    }
+
+    let parts = trimmed.split(" ")
+    let i = 0u64
+    while i < parts.len() {
+        let p = parts[i].trim()
+        if !p.is_empty() && !p.starts_with("\"") && !p.ends_with("\"") {
+            if p.starts_with("tag:#") && p.len() > 5u64 {
+                tag = .Some(p[5u64..p.len()].clone())
+            } else if p.starts_with("#") && p.len() > 1u64 {
+                tag = .Some(p[1u64..p.len()].clone())
+            } else {
+                terms.push(p.clone())
+            }
+        }
+        i += 1u64
+    }
+    Query { terms: terms, tag: tag, phrase: phrase }
+}
+
+pub fn Query.is_empty(q: Query) -> bool {
+    q.terms.is_empty() && q.phrase == .None && q.tag == .None
+}
+
+fn is_tag_char(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || b == 95u8 || b == 45u8
+}
+
+// True when low_text contains "#<tag>" where the tag is not a prefix of a longer tag.
+fn has_inline_tag(low_text: str, tag_low: str) -> bool {
+    let needle = std.text.join(["#", tag_low.clone()], "")
+    let from = 0u64
+    while from < low_text.len() {
+        let rel = low_text[from..low_text.len()].find(needle) ?? (low_text.len() - from)
+        let at = from + rel
+        if at + needle.len() > low_text.len() { return false }
+        let after = at + needle.len()
+        if after >= low_text.len() { return true }
+        if !is_tag_char(low_text.byte(after)) { return true }
+        from = at + 1u64
+    }
+    false
+}
+
+pub fn Query.matches(q: Query, key: str, text: str) -> bool fails { std.Malformed } {
+    let low_text = ascii_lower(text)?
+    let low_key = ascii_lower(key)?
+    match q.phrase {
+        .Some(p) => {
+            let lp = ascii_lower(p)?
+            if !low_text.contains(lp) && !low_key.contains(lp) { return false }
+        }
+        .None => {}
+    }
+    match q.tag {
+        .Some(t) => {
+            let lt = ascii_lower(t)?
+            let fm = Frontmatter.parse(text)
+            let tags = Frontmatter.tags(fm)
+            let mut_found = false
+            let i = 0u64
+            while i < tags.len() {
+                if ascii_lower(tags[i])? == lt { mut_found = true }
+                i += 1u64
+            }
+            if !mut_found && !has_inline_tag(low_text, lt) { return false }
+        }
+        .None => {}
+    }
+    let t = 0u64
+    while t < q.terms.len() {
+        let needle = ascii_lower(q.terms[t])?
+        if !low_text.contains(needle) && !low_key.contains(needle) { return false }
+        t += 1u64
+    }
+    true
+}
+
+// Fuzzy subsequence match used by the quick switcher (Ctrl+O).
+// Every byte of `pattern` must appear in `name` in order (ASCII case-insensitive).
+// Returns a score (higher is better) or .None when there is no match.
+pub fn fuzzy_score(pattern: str, name: str) -> Option<u64> fails { std.Malformed } {
+    let p = ascii_lower(pattern)?
+    let n = ascii_lower(name)?
+    if p.is_empty() { return .Some(0u64) }
+    let pi = 0u64
+    let ni = 0u64
+    let score = 0u64
+    let prev_match = 0u64
+    let has_prev = false
+    while pi < p.len() && ni < n.len() {
+        let pc = p.byte(pi)
+        if pc == 32u8 { pi += 1u64; continue }
+        let nc = n.byte(ni)
+        if pc == nc {
+            score += 10u64
+            if has_prev && ni == prev_match + 1u64 { score += 15u64 }
+            if ni == 0u64 { score += 20u64 }
+            let before = if ni > 0u64 { n.byte(ni - 1u64) } else { 47u8 }
+            if before == 47u8 || before == 32u8 || before == 95u8 || before == 45u8 { score += 12u64 }
+            prev_match = ni
+            has_prev = true
+            pi += 1u64
+        }
+        ni += 1u64
+    }
+    if pi < p.len() {
+        // Allow trailing spaces in the pattern without failing the match.
+        while pi < p.len() && p.byte(pi) == 32u8 { pi += 1u64 }
+    }
+    if pi >= p.len() { .Some(score) } else { .None }
+}
+
+// First occurrence context: up to `radius` bytes around the first term, trimmed.
+pub fn snippet(text: str, term: str, radius: u64) -> Option<str> fails { std.Malformed } {
+    let low_text = ascii_lower(text)?
+    let low_term = ascii_lower(term)?
+    if low_term.is_empty() { return .None }
+    if low_text.contains(low_term) == false { return .None }
+    let at = low_text.find(low_term) ?? 0u64
+    let start = if at > radius { at - radius } else { 0u64 }
+    let end0 = at + low_term.len() + radius
+    let end = if end0 > text.len() { text.len() } else { end0 }
+    let s = text[start..end].trim().clone()
+    .Some(s)
+}
