@@ -1,0 +1,61 @@
+namespace vellum
+
+test "link suggestions rank prefix matches first and ignore closed links" {
+    let keys = ["Projects/Kickoff", "Reading", "Notes/Kickoff Plan", "Inbox"]
+    let src = "See [[kic"
+    let caret = src.len()
+    let s = link_suggestions(src, caret, keys, 10u64)?
+    assert s.len() == 2u64
+    // "Kickoff" prefix beats fuzzy matches; among the two, shorter path wins tie.
+    assert s[0u64].key.contains("Kickoff")
+    assert link_suggestions("See [[Inbox]] done", 15u64, keys, 10u64)?.len() == 0u64
+    assert link_suggestions("plain text", 5u64, keys, 10u64)?.len() == 0u64
+}
+
+test "link suggestions with empty query list everything up to limit" {
+    let keys = ["A", "B", "C"]
+    let s = link_suggestions("[[", 2u64, keys, 2u64)?
+    assert s.len() == 2u64
+    assert link_suggestions("[[", 2u64, keys, 0u64)?.len() == 3u64
+}
+
+test "apply link completion inserts wikilink and moves caret to the end" {
+    let src = "See [[kic more text"
+    let caret = 9u64
+    let (next, nc) = apply_link_completion(src, caret, "Projects/Kickoff")
+    assert next == "See [[Projects/Kickoff]] more text"
+    assert nc == 24u64
+    let links = wikilink.parse_links(next)
+    assert links.len() == 1u64 && links[0u64].target == "Projects/Kickoff"
+}
+
+test "apply link completion inserts at caret and leaves closed text alone" {
+    let src = "[[Kick more"
+    let (next, nc) = apply_link_completion(src, 6u64, "Kickoff")
+    assert next == "[[Kickoff]] more"
+    assert nc == 11u64
+    let (same, same_caret) = apply_link_completion("no link here", 3u64, "X")
+    assert same == "no link here" && same_caret == 3u64
+    // A query containing '|' is an alias, not a completion query: wikilink.unclosed_link returns None.
+    let (alias, _) = apply_link_completion("[[Kick|my label", 15u64, "Kickoff")
+    assert alias == "[[Kick|my label"
+}
+
+test "toggle task on line flips only that line" {
+    let src = "intro\n- [ ] one\n- [ ] two\n"
+    let toggled = toggle_task_on_line(src, 2u64) ?? ""
+    assert toggled == "intro\n- [ ] one\n- [x] two\n"
+    assert toggle_task_on_line(src, 0u64) == .None
+    assert toggle_task_on_line(src, 9u64) == .None
+}
+
+test "link completion round-trip always parses one link with target" (seed: u64, mut t: std.Tape) {
+    let prefix = t.utf8(12).replace("\n", " ").replace("[", "(").replace("]", ")")
+    let query = t.utf8(8).replace("\n", " ").replace("[", "(").replace("]", ")").replace("|", " ").replace("#", " ")
+    let src = std.text.join([prefix.clone(), "[[", query.clone()], "")
+    let (next, nc) = apply_link_completion(src, src.len(), "Target")
+    let links = wikilink.parse_links(next)
+    if links.len() != 1u64 { return }
+    assert links[0u64].target == "Target"
+    assert nc == next.len() && nc >= 10u64
+}

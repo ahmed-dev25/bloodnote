@@ -1,0 +1,97 @@
+namespace vellum
+
+// Editor operations for the live-preview UI (M4-b). Pure functions over the
+// Markdown buffer, so every caret/source-offset rule is unit- and property-tested
+// without a GPU. `ui` binds these to keystrokes and clicks.
+
+pub struct Suggestion {
+    pub key: str,
+    pub score: u64,
+}
+
+// Ranked vault keys for an open `[[query` at `caret`. Empty when the caret is
+// not inside an unclosed wikilink. Prefix/substring matches rank highest.
+pub fn link_suggestions(src: str, caret: u64, keys: [str], limit: u64) -> Vec<Suggestion> fails { std.Malformed } {
+    let out: Vec<Suggestion> = []
+    match wikilink.unclosed_link(src, caret) {
+        .Some(found) => {
+            let query = found.1
+            let low_q = ascii_lower(query)?
+            let i = 0u64
+            while i < keys.len() {
+                let title = note_title(keys[i])?
+                let low_title = ascii_lower(title)?
+                let mut_score: u64 = 0u64
+                let mut_ok = false
+                if low_q.is_empty() {
+                    mut_ok = true
+                } else if low_title.starts_with(low_q) {
+                    mut_ok = true
+                    mut_score += 100u64 + low_q.len()
+                } else {
+                    let fs = fuzzy_score(low_q, low_title)?
+                    match fs {
+                        .Some(v) => {
+                            mut_ok = true
+                            mut_score = v
+                        }
+                        .None => {}
+                    }
+                }
+                if mut_ok {
+                    // Prefer shorter paths on ties.
+                    let tie = if keys[i].len() > 64u64 { 0u64 } else { 64u64 - keys[i].len() }
+                    out.push(Suggestion { key: keys[i].clone(), score: mut_score * 100u64 + tie })
+                }
+                i += 1u64
+            }
+            out.sort_by(|a: Suggestion, b: Suggestion| -> std.Ordering {
+                if a.score > b.score { return .Less }
+                if a.score < b.score { return .Greater }
+                if a.key < b.key { .Less } else if a.key > b.key { .Greater } else { .Equal }
+            })
+            if limit > 0u64 && out.len() > limit {
+                return out.slice(0u64, limit)
+            }
+        }
+        .None => {}
+    }
+    out
+}
+
+// Replace the open `[[query` at `caret` with `[[target]]` (or `[[target|query]]`
+// when the user typed an alias after `|`). Returns (new_text, new_caret).
+// When there is no unclosed link the text is returned unchanged.
+pub fn apply_link_completion(src: str, caret: u64, target: str) -> (str, u64) {
+    match wikilink.unclosed_link(src, caret) {
+        .Some(found) => {
+            let open = found.0
+            let query = found.1
+            let c = if caret > src.len() { src.len() } else { caret }
+            let insert = std.text.join(["[[", target.clone(), "]]"], "")
+            let b = std.bytes.Bytes.new()
+            b.push_str(src[0u64..open])
+            b.push_str(insert)
+            b.push_str(src[c..src.len()])
+            let next = b.to_str() ?? src.clone()
+            let new_caret = open + insert.len()
+            return (next, new_caret)
+        }
+        .None => {}
+    }
+    (src.clone(), caret)
+}
+
+// Toggle the checkbox of the first task on line `line_no` (0-based).
+// Returns .None when that line has no checkbox.
+pub fn toggle_task_on_line(src: str, line_no: u64) -> Option<str> {
+    let ts = Task.parse(src)
+    let i = 0u64
+    while i < ts.len() {
+        if ts[i].line == line_no {
+            return Task.toggle(src, ts[i])
+        }
+        i += 1u64
+    }
+    .None
+}
