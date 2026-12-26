@@ -6,7 +6,7 @@ Last updated: 2026-12-26
 
 | Milestone | Status | Notes |
 |---|---|---|
-| **M0** Toolchain, skeleton | ✅ done (local GUI launch blocked by SAC) | Blood 0.0.23 (Win + Linux), LLVM 20.1.8, VS Build Tools 2022 + Windows SDK 10.0.26100 installed. `blood check` + `blood build` work on Windows. Native tests run in Linux Docker because Windows Smart App Control blocks unsigned dev `.exe`s on the laptop. |
+| **M0** Toolchain, skeleton | ✅ done — native GUI window verified (title "Vellum", 73 MB working set) | Blood 0.0.23 (Win + Linux), LLVM 20.1.8, VS Build Tools 2022 + Windows SDK 10.0.26100 installed. `blood check` + `blood build` work on Windows. Native tests run in Linux Docker because Windows Smart App Control blocks unsigned dev `.exe`s on the laptop. |
 | **M1** Vault core + file CRUD | ✅ pure core done | `vault_state.blood` (in-memory semantics) + `vault_fs.blood` (scan, atomic write, rename with link rewrite, delete, index, daily key). 5 native FS tests passing in Docker. |
 | **M2** Search / links / tasks | ✅ done | `blood-wikilink` integration, backlinks, rename-safe rewriting, Obsidian Tasks dates, `sql` + `sql.sqlite` FTS5 index (`index_store.blood`), query parser / fuzzy / snippets. 6 native FTS tests + property tests. |
 | **M3** UI shell | 🟡 shell done, sample data only | `app.blood`: `AppState`/`Msg`, title bar, sidebar, editor placeholder, backlinks pane, status bar, dark/light, keyboard shortcuts, headless draw tests (Windows build 1.31 MB). Real vault data + editor not wired yet. |
@@ -29,7 +29,7 @@ blood test --engine vm --skip-tag native  # pure logic on Windows VM (no native 
 
 ## Known blockers / follow-ups
 
-1. **Windows Smart App Control cannot be turned off** on the dev laptop → unsigned `vellum.exe` builds cannot be launched here. Compile works; execution only on a signed build or a non-SAC machine. Distribution plan: `docs/DISTRIBUTION.md`.
+1. **Windows Smart App Control is Off on the dev laptop** (dev-only decision). End users still need a signed installer; free OSS signing via SignPath Foundation is planned at M7 (`docs/DISTRIBUTION.md`).
 2. **Real data not wired into UI yet**: sidebar/editor show sample titles; next step is connecting `vault_fs` + `index_store` + `ui.SharedDocument`.
 3. **Windows `pkg/ui` is experimental**; headless rendering verified on Linux, real window not yet run on Windows.
 4. **bsqlite FTS5 quirk**: `UNINDEXED` columns are not supported; key is indexed alongside title/body.
