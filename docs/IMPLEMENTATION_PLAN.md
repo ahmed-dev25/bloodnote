@@ -131,7 +131,7 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 **Goal:** installable by a normal person; provably faster with published data.
 
 1. NSIS per-user installer (`%LOCALAPPDATA%\Programs\Vellum`, no admin), PATH entry, Start Menu shortcut, "Open folder with Vellum" context menu.
-2. **Code signing (required before public release):** sign `vellum.exe`, `vellum.com` and `Vellum-<version>-setup.exe` in CI (EV cert or Azure Trusted Signing; secrets only in CI), verify with `signtool verify /pa /v`, publish `SHA256SUMS.txt`. Unsigned builds are labelled dev-only. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
+2. **Code signing (required before public release):** apply to **SignPath Foundation (free for open-source)** once the repo is public; sign `vellum.exe`, `vellum.com` and `Vellum-<version>-setup.exe` from GitHub Actions, verify with `signtool verify /pa /v`, publish `SHA256SUMS.txt`. No paid certificate is required. Unsigned builds are labelled dev-only. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
 3. `docs/BENCHMARKS.md` harness: generate a reproducible 10,000-note vault + 5 MB/60,000-line note; measure Vellum, Obsidian, `solomd`, and `Lokus` on the **same Windows PC**, 3 medians, raw JSON saved.
 4. Publish the table **including every loss** and methodology caveats (like `hema` and `Napkin Canvas` did).
 5. README, 30-second demo video, `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md`.

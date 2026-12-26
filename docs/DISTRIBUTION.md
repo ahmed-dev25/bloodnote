@@ -19,13 +19,21 @@ Vellum ships a native unsigned-by-default `.exe` during development. On Windows 
 
 | Item | Decision |
 |---|---|
-| Certificate | **EV code-signing certificate** (immediate SmartScreen/SAC reputation) preferred; **Azure Trusted Signing** (~$10/month, low-friction CI integration) as the budget option; OV cert works but reputation builds over time |
+| Certificate | **SignPath Foundation (free for open source)** — [signpath.org](https://signpath.org/): they verify the binary was built from the public repository, issue a certificate in the project's name, and keep the private key in their HSM. Apply once the repo is public with an OSI license (MIT) and a release workflow. **Cost: $0.** |
 | What gets signed | `vellum.exe`, `vellum.com`, and `Vellum-<version>-setup.exe` (sign inner binaries first, then installer) |
-| Storage | Certificate / PFX / secrets live **only** in CI secrets or a hardware token; never in git (already ignored by `.gitignore`) |
-| CI | GitHub Actions release workflow: `blood check`, `blood test`, build, seal check, sign, package, checksums, publish Release |
+| Storage | Private key stays in SignPath's HSM (no PFX, no USB token, nothing to store in git). Signing is triggered from GitHub Actions via the SignPath GitHub Action with origin verification, so users can tie the binary to the commit. |
+| CI | GitHub Actions release workflow: `blood check`, `blood test`, build, seal check, submit to SignPath for signing, package, checksums, publish Release |
 | Verification | Release notes include `SHA256SUMS.txt` and `signtool verify /pa /v` output |
-| Free fallback for unsigned snapshots | Clearly labelled "unsigned development build" on Releases; expect SmartScreen "More info → Run anyway" |
+| Free fallback for unsigned snapshots | Clearly labelled "unsigned development build" on Releases; expect SmartScreen "More info → Run anyway" (SAC machines still block unsigned builds) |
+| Paid alternatives (not required) | EV / OV code-signing cert, Azure Trusted Signing (~$10/month). Do not budget for these while SignPath Foundation fits. |
 | Alternative channel | Microsoft Store (MSIX) if signed packaging is preferred; Store-signed apps satisfy SAC automatically |
+
+### Eligibility notes for SignPath Foundation
+
+- Public repository, OSI-approved license (Vellum is MIT), active project.
+- Builds must run in CI (GitHub Actions) so SignPath can verify origin.
+- Apply at <https://signpath.org/> (Projects → Apply) when the repo is public and produces a release artifact.
+- Until approval: releases are marked **unsigned development builds**; no public release is promoted as "signed".
 
 ## What users may still see without a cert
 
