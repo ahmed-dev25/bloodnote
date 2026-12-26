@@ -7,7 +7,7 @@ namespace vellum
         std.sys.Fs.make_dir_all("v/node_modules")?
         write_note("v", "Notes/Idea", "hello")?
         write_note("v", "Root", "root note")?
-        write_note("v", "Notes/image.png", "not markdown")?
+        std.sys.Fs.write_atomic("v/Notes/image.png", std.bytes.of_str("not markdown").view_of())?
         std.sys.Fs.write_atomic("v/.obsidian/app.json", std.bytes.of_str("{}").view_of())?
         let keys = scan_markdown("v")?
         assert keys.contains("Notes/Idea")

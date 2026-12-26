@@ -1,0 +1,9 @@
+# Native Linux test runner for Vellum (Windows host cannot execute unsigned
+# native test binaries while Smart App Control is on, so Linux tests run here).
+# Build:  docker build -f scripts/Dockerfile.test -t vellum-test .
+# Run:    docker run --rm -v "<path to BloodLinux>:/opt/blood:ro" -v "<repo>:/work" -w /work vellum-test
+FROM ubuntu:24.04
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       clang lld git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*

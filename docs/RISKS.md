@@ -12,7 +12,7 @@
 | **File-watcher races on Windows / cloud-sync tools** | Medium | 35 ms debounce, compare mtime+size+hash, never overwrite a dirty buffer; crash-recovery snapshot; model-check event interleavings |
 | **Writing rich WYSIWYG widgets from scratch in a young UI toolkit** | Medium | Start with clean live-preview + `v.editor`/`SharedDocument` + `v.canvas`; follow `ui.FakeShell` headless tests; keep Notion-style blocks out of v1 |
 | **Smaller library ecosystem than Rust** | Medium | Reuse official `pkg/ui`, `pkg/md`, `bsqlite`, `image`, `watch`, `walk`, `verify` + MIT `blood-wikilink`; contribute missing small packages upstream |
-| **Windows Smart App Control / SmartScreen blocks unsigned binaries** (dev laptop and end users) | High for shipping | Sign installer + `vellum.exe` + `vellum.com` in CI with an EV / Azure Trusted Signing certificate; keep unsigned builds labelled dev-only; see [`DISTRIBUTION.md`](DISTRIBUTION.md). On the dev machine, disable SAC or test on a non-SAC VM |
+| **Windows Smart App Control / SmartScreen blocks unsigned binaries** (dev laptop and end users) | High for shipping | Sign installer + `vellum.exe` + `vellum.com` in CI with an EV / Azure Trusted Signing certificate; keep unsigned builds labelled dev-only; see [`DISTRIBUTION.md`](DISTRIBUTION.md). Dev laptop keeps SAC on: full native suite runs on Linux in Docker (`scripts/test-docker.ps1`); GUI verification needs a signed build or a non-SAC VM |
 | **Benchmark skepticism / hype backlash** | Medium | Publish raw data, methodology, losses and short-run caveats; never claim unmeasured numbers (see `BENCHMARKS.md`) |
 
 ## Kill criteria

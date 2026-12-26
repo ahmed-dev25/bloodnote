@@ -20,6 +20,7 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 5. Minimal `vellum.main`: `ui.app.run("Vellum", 1100, 720, State {}, draw, on)` rendering a text label using `.Dark`; build to `vellum.exe`.
 6. Add `scripts/check_seal.ps1` stub and `scripts/build.ps1` (`blood check`, `blood test`, `blood lint`, `blood build ... -o vellum.exe`).
 7. Run the binary on Windows; confirm a native window opens with no console flash.
+   - **If Smart App Control stays on:** Windows will not run unsigned dev `.exe`s. Compile on Windows (`blood build` works), run the full native test suite on Linux in Docker (`scripts/test-docker.ps1`), and verify the GUI on a signed build or a non-SAC VM. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
 
 **Done when:** `vellum.exe` opens a native D3D12/DirectWrite window; all `package.blood` caps/grants resolved; toolchain pinned; M0 committed.
 

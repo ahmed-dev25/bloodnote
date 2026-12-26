@@ -54,3 +54,14 @@ vellum/
 1. Read [`docs/SCOPE.md`](docs/SCOPE.md) and [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 2. Install the toolchain as described in **M0**.
 3. Work through milestones in order; do not skip verification steps or publish invented benchmarks.
+
+## Testing
+
+```powershell
+pwsh -File scripts/test-docker.ps1    # full native suite: blood check + blood test (Linux container)
+```
+
+- **Why Docker:** Smart App Control blocks running unsigned Windows `.exe`s on the dev laptop (compiled test runners included); Linux ELF binaries inside the Docker/WSL2 VM are unaffected, so the full suite including filesystem tests runs there. See [`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md).
+- Pure-logic tests also run directly on Windows in the VM engine: `blood test --engine vm --skip-tag native`.
+- Host-effect tests are tagged `@tag("native")` and need the native runner.
+
