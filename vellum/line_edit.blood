@@ -1,0 +1,29 @@
+namespace vellum
+
+// Line-anchored single-line edit used by `vellum.com edit` (SCOPE F8) and by
+// agent tooling: replace 1-based line `line` of `src` (without its newline)
+// only when the current line contains `expect` ("-" disables the guard, so a
+// changed file never gets silently overwritten at the wrong line).
+
+pub fn replace_line(src: str, line: u64, expect: str, replacement: str) -> Option<(str, u64)> {
+    if line == 0u64 { return .None }
+    let n = src.len()
+    let start = 0u64
+    let cur = 1u64
+    let found = false
+    while cur < line && start < n {
+        let nl = try { src.find_from("\n", start)? } catch { e => n }
+        if nl >= n { return .None }
+        start = nl + 1u64
+        cur += 1u64
+        if start == n { return .None }
+    }
+    if cur != line || start > n { return .None }
+    if line == 1u64 && n == 0u64 { return .None }
+    let nl = try { src.find_from("\n", start)? } catch { e => n }
+    let end = nl
+    let content = src[start..end].trim().clone()
+    if expect != "-" && !content.contains(expect.clone()) { return .None }
+    let next = std.text.join([src[0u64..start].clone(), replacement.clone(), src[end..n].clone()], "")
+    .Some((next, line))
+}

@@ -24,6 +24,16 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
   - Tasks overlay (`Ctrl+T`) listing open tasks across the vault with jump-to-note; quick capture (`Ctrl+Shift+C`) appending to `Inbox`; both tested in `app_features_tests.blood`.
   - External changes: 150 ms stat probe of the open note (size + mtime) in addition to the 3 s full-vault rescan.
   - CLI performance round 3: link resolution via `std.Map` lookup tables, FTS-only index store (no separate `notes` table): `backlinks` 4.9 s to 1.52 s and `search` 7.1 s to 2.46 s on 10,000 notes; GUI measured at 690 ms (demo) / 1.68 s (10k vault) start-to-window and 63 to 70 MB working set.
+- **Second follow-up wave (navigation, file CRUD, startup)**:
+  - Palette is focus-aware: opening it focuses the search field; typing filters with snippet hits, `Up`/`Down` move the highlighted hit, `Enter` opens it, `Esc` closes. Palette command row for New note / Rename / Tasks / Capture / Daily / Preview / Backlinks.
+  - Back/forward note history (`Ctrl+[` / `Ctrl+]`, bar buttons).
+  - Sidebar groups notes by top-level folder with collapsible headers and scrolls (`ui_lists.blood`: `sidebar_rows`); new notes are created in the open note's folder.
+  - Rename (vault-wide `[[link]]` rewrite via `rename_note`) and two-step Delete wired to the GUI; guarded rename collisions.
+  - Backlinks pane shows each linking line as context and is clickable; preview pane lists outgoing links and toggles tasks; sidebar/preview/backlinks are scrollable.
+  - `[[` popup: Up/Down pick a suggestion, Esc dismisses, Enter/Tab accept the picked one.
+  - Status bar shows cursor line/column and word count; link index and task list are cached and built on demand.
+  - Fast startup: `load_state_fast` lists keys only and `pump_loading` reads notes in background batches (10k-note start-to-window 1.68 s to ~1.2 s); selecting an unloaded note reads it on demand.
+  - CLI: `edit` (line-anchored single-line edit with expected-text guard, `line_edit.blood`), `rename` (link rewrite), `delete`; `skills/vellum/SKILL.md` for coding agents.
 - **Editor model (`editor_doc.blood`)**: `EditorDoc` over `ui.SharedDocument` + `v.editor`, single-writer edits through `ui.Scene.edit_document`, read-only mirror for persistence, insert/replace/type/delete/set_text, undo/redo, selection helpers.
 - **Autosave model (`autosave.blood`)**: deterministic debounce state machine with property tests.
 - **Preview renderer (`preview.blood`)**: pure Markdown block reader + inline flattening (wikilinks, aliases, links, bold/strike/code) with tests and a `pkg/verify` property.
@@ -35,7 +45,7 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
 
 ### Known limitations
 
-- Editor: no mouse click-to-caret inside the multiline editor (the ui engine hit-tests single-line fields only), no preedit composition display inside the editor, no in-editor inline WYSIWYG styling (preview flattens bold/strike/code; tables and images render as text rows/labels, not laid-out tables or pixels).
+- Editor: no mouse click-to-caret inside the multiline editor (the ui engine hit-tests single-line fields only), no preedit composition display inside the editor, no in-editor inline WYSIWYG styling (preview flattens bold/strike/code; tables and images render as text rows/labels, not laid-out tables or pixels); no native OS folder dialog (in-app folder browser only); no resizable splitter or two independent editor panes; no real filesystem watcher (150 ms stat probe + 3 s rescan); external changes are not diffed in a conflict dialog; startup still above 150 ms and RAM above the 35 to 60 MB target; comparator apps remain unmeasured.
 - Daily notes / tasks: daily notes always go to `Daily/`; the tasks overlay shows all open tasks without Inbox/Today/All filter tabs.
 - External changes use a 150 ms stat probe of the open note plus a 3 s full-vault rescan (no OS filesystem watcher).
 - CLI `backlinks`/`tasks`/`search` over 10,000 notes still rebuild per fresh process (1.5 to 2.5 s); GUI start-to-window (690 ms demo / 1.68 s on 10k notes) and RAM (63 to 70 MB) miss their targets; comparator benchmarks (Obsidian, solomd, Lokus) and in-app frame timings are not measured.

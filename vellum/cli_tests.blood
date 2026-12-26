@@ -39,3 +39,37 @@ namespace vellum
         assert r2.output.contains("late") == false
     }
 }
+
+
+@tag("native") test "cli edit rename delete" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.Memory } {
+        write_note("v", "Alpha", "# Title\n- [ ] task one\nkeep me\n")?
+        write_note("v", "Beta", "see [[Alpha]]".clone())?
+        // edit the task line when the guard matches
+        let r1 = vellum.cli.dispatch(["edit", "v", "Alpha", "2", "- [ ]", "- [x] task", "one"])?
+        assert r1.code == 0u8 && r1.output == "ok line 2\n"
+        assert read_note("v", "Alpha".clone())? == "# Title\n- [x] task one\nkeep me\n"
+        // stale guard is rejected and nothing changes
+        let r2 = vellum.cli.dispatch(["edit", "v", "Alpha", "2", "not there", "nope"])?
+        assert r2.code == 1u8 && r2.output.contains("does not contain")
+        assert read_note("v", "Alpha".clone())? == "# Title\n- [x] task one\nkeep me\n"
+        // out of range line is rejected
+        let r3 = vellum.cli.dispatch(["edit", "v", "Alpha", "9", "-", "x"])?
+        assert r3.code == 1u8
+        // rename rewrites inbound links
+        let r4 = vellum.cli.dispatch(["rename", "v", "Alpha", "Gamma"])?
+        assert r4.code == 0u8 && r4.output.contains("renamed to Gamma (1 links updated)")
+        assert read_note("v", "Beta".clone())? == "see [[Gamma]]"
+        assert note_exists("v".clone(), "Gamma".clone())?
+        // rename to an existing name fails without changes
+        let r5 = vellum.cli.dispatch(["rename", "v", "Gamma", "Beta"])?
+        assert r5.code == 1u8 && r5.output.contains("already exists")
+        // delete removes the note
+        let r6 = vellum.cli.dispatch(["delete", "v", "Gamma"])?
+        assert r6.code == 0u8 && r6.output == "deleted Gamma\n"
+        let gone = try { note_exists("v".clone(), "Gamma".clone())? } catch { e => true }
+        assert !gone
+        let r7 = vellum.cli.dispatch(["delete", "v", "Gamma"])?
+        assert r7.code == 1u8 && r7.output.contains("no such note")
+    }
+}

@@ -8,7 +8,7 @@ pub struct CliResult {
 }
 
 pub fn usage() -> str {
-    "vellum CLI (0.1.0)\n  files <vault>\n  search <vault> <query...>\n  read <vault> <key>\n  append <vault> <key> <text...>\n  backlinks <vault> <key>\n  tasks <vault> [today YYYY-MM-DD]\n  daily <vault> <YYYY-MM-DD>\n  index <vault>\n  mcp <vault>\n"
+    "vellum CLI (0.1.0)\n  files <vault>\n  search <vault> <query...>\n  read <vault> <key>\n  append <vault> <key> <text...>\n  edit <vault> <key> <line> <expect|-> <replacement...>\n  rename <vault> <old key> <new key>\n  delete <vault> <key>\n  backlinks <vault> <key>\n  tasks <vault> [today YYYY-MM-DD]\n  daily <vault> <YYYY-MM-DD>\n  index <vault>\n  mcp <vault>\n"
 }
 
 fn cli_ok(text: str) -> CliResult {
@@ -158,8 +158,39 @@ pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { s
         let n = sync_index(args[1].clone())?
         return cli_ok(std.text.join(["indexed ", std.text.show(n), " notes\n"], ""))
     }
-    cli_err(std.text.join([usage(), "unknown command: ", cmd, "\n"], ""))
-}
+    if cmd == "edit" {
+        // line-anchored single-line edit: edit <vault> <key> <line> <expect|-> <replacement...>
+        if args.len() < 6u64 { return cli_err("usage: edit <vault> <key> <line> <expect|-> <replacement...>\n") }
+        let text = vellum.read_note(args[1].clone(), args[2].clone())?
+        let line_no = std.text.parse_u64(args[3].clone()) ?? 0u64
+        let repl = rest_from(args, 5u64)
+        match vellum.replace_line(text.clone(), line_no, args[4].clone(), repl) {
+            .Some(pair) => {
+                vellum.write_note(args[1].clone(), args[2].clone(), pair.0.clone())?
+                return cli_ok(std.text.join(["ok line ", std.text.show(pair.1), "\n"], ""))
+            }
+            .None => return cli_err(std.text.join(["edit: line ", std.text.show(line_no), " does not contain the expected text (or is out of range)\n"], "")),
+        }
+    }
+    if cmd == "rename" {
+        if args.len() < 4u64 { return cli_err("usage: rename <vault> <old key> <new key>\n") }
+        let old_key = vellum.normalize_key(args[2].clone())?
+        let new_key = vellum.normalize_key(args[3].clone())?
+        if old_key.is_empty() || new_key.is_empty() { return cli_err("rename: empty key\n") }
+        if !vellum.note_exists(args[1].clone(), old_key.clone())? { return cli_err("rename: no such note\n") }
+        if vellum.note_exists(args[1].clone(), new_key.clone())? { return cli_err("rename: target already exists\n") }
+        let n = vellum.rename_note(args[1].clone(), old_key.clone(), new_key.clone())?
+        return cli_ok(std.text.join(["renamed to ", new_key.clone(), " (", std.text.show(n), " links updated)\n"], ""))
+    }
+    if cmd == "delete" {
+        if args.len() < 3u64 { return cli_err("usage: delete <vault> <key>\n") }
+        let key = vellum.normalize_key(args[2].clone())?
+        if key.is_empty() { return cli_err("delete: empty key\n") }
+        if !vellum.note_exists(args[1].clone(), key.clone())? { return cli_err("delete: no such note\n") }
+        vellum.delete_note(args[1].clone(), key.clone())?
+        return cli_ok(std.text.join(["deleted ", key, "\n"], ""))
+    }
+    cli_err(std.text.join([usage(), "unknown command: ", cmd, "\n"], ""))}
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {

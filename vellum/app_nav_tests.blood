@@ -1,0 +1,264 @@
+namespace vellum
+
+// Tests for the navigation/file-management features added on top of the GUI:
+// back/forward history, palette hit navigation + Enter, sidebar folder
+// collapse, rename with link rewrite, two-step delete, suggestion popup keys,
+// status stats and the fast (background) vault loader.
+
+priv fn nt_draw(g: Gui, mut v: ui.View<Msg>) {
+    gui_draw(g, mut v)
+}
+
+@tag("native") test "back and forward history walks visited notes and truncates on a new visit" {
+    let docs: Vec<NoteDoc> = [
+        NoteDoc { key: "A", text: "a" },
+        NoteDoc { key: "B", text: "b" },
+        NoteDoc { key: "C", text: "c" },
+    ]
+    let s = open_state("v", "demo", docs)?
+    // start at A; visit B then C
+    apply(mut s, .Select(1u64))
+    apply(mut s, .Select(2u64))
+    assert s.selected_key() == "C"
+    apply(mut s, .NavBack)
+    assert s.selected_key() == "B" && s.jump is .Some("b")
+    apply(mut s, .NavBack)
+    assert s.selected_key() == "A"
+    apply(mut s, .NavBack)
+    assert s.selected_key() == "A"
+    apply(mut s, .NavForward)
+    assert s.selected_key() == "B"
+    apply(mut s, .NavForward)
+    assert s.selected_key() == "C"
+    apply(mut s, .NavForward)
+    assert s.selected_key() == "C"
+    // go back to B, then visit A: the forward entry (C) is dropped
+    apply(mut s, .NavBack)
+    assert s.selected_key() == "B"
+    apply(mut s, .Select(0u64))
+    assert s.selected_key() == "A"
+    apply(mut s, .NavForward)
+    assert s.selected_key() == "A"
+    apply(mut s, .NavBack)
+    assert s.selected_key() == "B"
+}
+
+test "palette selection moves with PaletteUp/Down and OpenHit opens the selected hit" {
+    let docs: Vec<NoteDoc> = [
+        NoteDoc { key: "Alpha", text: "launch notes alpha" },
+        NoteDoc { key: "Beta", text: "launch notes beta" },
+        NoteDoc { key: "Gamma", text: "unrelated" },
+    ]
+    let s = open_state("v", "demo", docs)?
+    apply(mut s, .TogglePalette)
+    apply(mut s, .SearchChanged("launch".clone()))
+    assert s.hit_sel == 0u64
+    apply(mut s, .PaletteUp)
+    assert s.hit_sel == 0u64
+    apply(mut s, .PaletteDown)
+    assert s.hit_sel == 1u64
+    apply(mut s, .OpenHit)
+    // hit 1 among the 2 launch notes was opened and the palette closed
+    assert s.selected_key() != "Alpha" && s.selected_key() != "Gamma"
+    assert !s.palette_open
+    // OpenHit without an open palette does nothing
+    let before = s.selected
+    apply(mut s, .OpenHit)
+    assert s.selected == before
+    // changing the query resets the selection
+    apply(mut s, .TogglePalette)
+    apply(mut s, .PaletteDown)
+    apply(mut s, .PaletteDown)
+    apply(mut s, .SearchChanged("beta".clone()))
+    assert s.hit_sel == 0u64
+}
+
+test "ToggleFolder collapses and expands a sidebar folder" {
+    let s = AppState {}
+    apply(mut s, .ToggleFolder("Projects".clone()))
+    assert s.collapsed.len() == 1u64 && s.collapsed[0u64] == "Projects"
+    apply(mut s, .ToggleFolder("Daily".clone()))
+    assert s.collapsed.len() == 2u64
+    apply(mut s, .ToggleFolder("Projects".clone()))
+    assert s.collapsed.len() == 1u64 && s.collapsed[0u64] == "Daily"
+}
+
+@tag("native") test "rename rewrites links, opens the renamed note, and delete needs two clicks" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "alpha body" .clone())?
+        write_note("v", "Beta", "see [[Alpha]] here".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, nt_draw)
+        let alpha_ix = index_of_key(g.app.notes.view_of(), "Alpha".clone()) ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(alpha_ix), nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        // rename Alpha -> Omega
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleRename, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.rename_open && g.app.rename_text == "Alpha"
+        let _ = ui.dispatch_with(mut w, mut g, .RenameChanged("Omega".clone()), nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .RenameSubmit, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert !g.app.rename_open
+        assert g.app.selected_key() == "Omega"
+        assert g.editor.text() == "alpha body"
+        let alpha_gone = try { note_exists("v".clone(), "Alpha".clone())? } catch { e => true }
+        assert !alpha_gone
+        assert read_note("v", "Omega".clone())? == "alpha body"
+        // the link in Beta was rewritten
+        assert read_note("v", "Beta".clone())? == "see [[Omega]] here"
+        assert g.app.status.starts_with("renamed to Omega")
+        // renaming to an existing name is refused
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleRename, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .RenameChanged("Beta".clone()), nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .RenameSubmit, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.status.contains("already exists")
+        assert read_note("v", "Omega".clone())? == "alpha body"
+        // delete: first click arms, second click deletes Omega
+        let _ = ui.dispatch_with(mut w, mut g, .DeleteNote, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert g.app.delete_armed && g.app.status.contains("confirm")
+        assert read_note("v", "Omega".clone())? == "alpha body"
+        // any other message disarms delete
+        let _ = ui.dispatch_with(mut w, mut g, .ToggleSidebar, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        assert !g.app.delete_armed
+        let _ = ui.dispatch_with(mut w, mut g, .DeleteNote, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = ui.dispatch_with(mut w, mut g, .DeleteNote, nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.status == "deleted Omega"
+        assert g.app.notes.len() == 1u64 && g.app.selected_key() == "Beta"
+        assert !g.app.delete_armed
+        let exists = try { note_exists("v".clone(), "Omega".clone())? } catch { e => true }
+        assert !exists
+    }
+}
+
+@tag("native") test "suggestion popup: Down/Up pick, Esc dismisses, Enter completes the picked one" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        write_note("v", "Welcome", "See [[K".clone())?
+        write_note("v", "Kickoff", "a".clone())?
+        write_note("v", "Kilo", "b".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, nt_draw)
+        w.input_with(mut g, .Focus(body_field()), nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = EditorDoc.set_selection(mut g.editor, 7u64, 7u64)
+        sync_turn(mut g, 1000u64)
+        assert g.suggestions.len() == 2u64
+        assert g.sug_pick == 0u64
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 63233, b: 0, t_ns: 1u64 }
+        let up = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 63232, b: 0, t_ns: 2u64 }
+        let esc = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 27, b: 0, t_ns: 3u64 }
+        let enter = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 13, b: 0, t_ns: 4u64 }
+        // Down selects the second suggestion, Up goes back to the first
+        assert editor_key(mut w, mut g, 0u64, down)
+        assert g.sug_pick == 1u64
+        assert editor_key(mut w, mut g, 0u64, up)
+        assert g.sug_pick == 0u64
+        // caret did not move while navigating the popup
+        assert g.editor.selection().caret == 7u64
+        // Esc dismisses the popup and keeps the text
+        assert editor_key(mut w, mut g, 0u64, esc)
+        assert g.sug_suppressed && g.editor.text() == "See [[K"
+        // with the popup dismissed, arrow keys move the caret again
+        let left = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 63234, b: 0, t_ns: 6u64 }
+        let _ = editor_key(mut w, mut g, 0u64, left)
+        assert g.editor.selection().caret == 6u64
+        // typing a new character at the end recomputes suggestions and re-enables the popup
+        let _ = EditorDoc.set_selection(mut g.editor, 7u64, 7u64)
+        let text_k = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 105, t_ns: 5u64 }
+        let _ = editor_key(mut w, mut g, 0u64, text_k)
+        sync_turn(mut g, 2000u64)
+        assert !g.sug_suppressed && g.sug_pick == 0u64
+        // pick the second suggestion with Down, then Enter completes it
+        if g.suggestions.len() == 2u64 {
+            let _ = editor_key(mut w, mut g, 0u64, down)
+            assert g.sug_pick == 1u64
+            let want = g.suggestions[1u64].key.clone()
+            let _ = editor_key(mut w, mut g, 0u64, enter)
+            assert g.editor.text() == std.text.join(["See [[", want.clone(), "]]"], "")
+        }
+    }
+}
+
+@tag("native") test "status stats track cursor line/col and word count; caches refresh on sync" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "one two\nthree".clone())?
+        write_note("v", "Other", "see [[Note]]".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, nt_draw)
+        w.input_with(mut g, .Focus(body_field()), nt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        let _ = EditorDoc.set_selection(mut g.editor, 8u64, 8u64)
+        // link index is built on demand when the backlinks/preview panels are open
+        g.app.split = true
+        sync_turn(mut g, 1000u64)
+        assert g.cursor_line == 2u64 && g.cursor_col == 1u64
+        assert g.word_count == 3u64
+        // link index cache was built (Note has an inbound link from Other)
+        let backs = backlink_views(g.link_idx, g.app.docs.view_of(), "Note".clone())?
+        assert backs.len() == 1u64 && backs[0u64].context == "see [[Note]]"
+        // editing rebuilds the index after the debounce
+        let _ = EditorDoc.insert(mut w, mut g.editor, 0u64, "x ".clone())
+        sync_turn(mut g, 1100u64)
+        assert g.word_count == 4u64
+        sync_turn(mut g, 2000u64)
+        // outgoing links of the edited Note: none
+        assert outgoing_keys(g.link_idx, "Note".clone()).len() == 0u64
+    }
+}
+
+@tag("native") test "fast vault load lists notes immediately and loads the rest in background batches" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "---\ntitle: Alpha Title\n---\nalpha".clone())?
+        write_note("v", "Beta", "---\ntitle: Beta Title\n---\nbeta".clone())?
+        write_note("v", "Gamma", "gamma".clone())?
+        let s = load_state_fast("v".clone())
+        // all notes listed up front; only the first note is in memory yet
+        assert s.notes.len() == 3u64
+        assert s.docs.len() == 1u64
+        assert s.pending_notes.len() == 2u64
+        assert s.notes[0u64].title == "Alpha Title"
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, nt_draw)
+        // one pump loads one note; titles come from frontmatter once loaded
+        pump_loading(mut g, 1u64)
+        assert g.app.docs.len() == 2u64 && g.app.pending_notes.len() == 1u64
+        pump_loading(mut g, 10u64)
+        assert g.app.docs.len() == 3u64 && g.app.pending_notes.is_empty()
+        let titles: Vec<str> = []
+        let i = 0u64
+        while i < g.app.notes.len() {
+            titles.push(g.app.notes[i].title.clone())
+            i += 1u64
+        }
+        assert titles.contains("Beta Title") && titles.contains("Gamma")
+        // selecting a note that was not loaded yet reads it from disk on demand
+        let s2 = load_state_fast("v".clone())
+        let .Some(g2a) = Gui.open(s2) else { assert false; return }
+        let g2 = g2a
+        let gamma_ix = index_of_key(g2.app.notes.view_of(), "Gamma".clone()) ?? 0u64
+        apply(mut g2.app, .Select(gamma_ix))
+        assert g2.app.saved_text.is_empty()
+        ensure_selected_loaded(mut g2)
+        assert g2.app.saved_text == "gamma"
+        assert g2.app.jump is .Some("gamma")
+    }
+}

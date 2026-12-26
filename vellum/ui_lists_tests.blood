@@ -1,0 +1,82 @@
+namespace vellum
+
+// Tests for the pure GUI list/format helpers in ui_lists.blood.
+
+fn ul_docs() -> Vec<NoteDoc> {
+    [
+        NoteDoc { key: "Welcome", text: "---\ntitle: Welcome Home\n---\n# Welcome\nLaunch meeting notes with [[Projects/Kickoff]] here.\n" },
+        NoteDoc { key: "Projects/Kickoff", text: "Plan the launch. See [[Welcome]] and [[Reading|book list]].\n" },
+        NoteDoc { key: "Projects/Alpha", text: "Alpha launch soon\n" },
+        NoteDoc { key: "Reading", text: "Books to read\n" },
+    ]
+}
+
+test "search_doc_hits returns title and a snippet around the match" {
+    let hits = search_doc_hits(ul_docs(), "launch".clone(), 10u64)?
+    assert hits.len() == 3u64
+    // every hit carries a snippet that mentions the term
+    let i = 0u64
+    while i < hits.len() {
+        assert hits[i].snippet.contains("launch") || hits[i].snippet.contains("Launch")
+        i += 1u64
+    }
+    // limit caps the result count
+    assert search_doc_hits(ul_docs(), "launch".clone(), 1u64)?.len() == 1u64
+    // empty query lists all notes with the first body line as the snippet
+    let all = search_doc_hits(ul_docs(), "".clone(), 10u64)?
+    assert all.len() == 4u64
+    let k = search_doc_hits(ul_docs(), "Kickoff".clone(), 5u64)?
+    assert k.len() >= 1u64
+    let found = hits[0u64].key == "Welcome" || hits[1u64].key == "Welcome" || hits[2u64].key == "Welcome"
+    assert found
+}
+
+test "backlink_views attaches the source line context and outgoing_keys lists targets" {
+    let docs = ul_docs()
+    let idx = LinkIndex.build(docs.view_of())?
+    let back = backlink_views(idx, docs.view_of(), "Welcome".clone())?
+    assert back.len() == 1u64
+    assert back[0u64].key == "Projects/Kickoff"
+    assert back[0u64].title == "Kickoff"
+    assert back[0u64].context == "Plan the launch. See [[Welcome]] and [[Reading|book list]]."
+    let out_w = outgoing_keys(idx, "Welcome".clone())
+    assert out_w.len() == 1u64 && out_w[0u64] == "Projects/Kickoff"
+    let out_k = outgoing_keys(idx, "Projects/Kickoff".clone())
+    assert out_k.len() == 2u64 && out_k.contains("Welcome") && out_k.contains("Reading")
+    assert outgoing_keys(idx, "Reading".clone()).len() == 0u64
+    // no inbound links
+    assert backlink_views(idx, docs.view_of(), "Projects/Alpha".clone())?.len() == 0u64
+}
+
+test "sidebar_rows groups notes by top-level folder, sorted, collapsible" {
+    let notes: Vec<NoteSummary> = summaries_from_docs(ul_docs().view_of())?
+    let rows = sidebar_rows(notes.view_of(), [])
+    // root notes first (Welcome, Reading), then the Projects header with its 2 notes
+    assert rows.len() == 5u64
+    assert rows[0u64].kind is .Note && rows[0u64].note_index == 0u64 && rows[0u64].depth == 0u64
+    assert rows[1u64].kind is .Note && rows[1u64].label == "Reading" && rows[1u64].depth == 0u64
+    assert rows[2u64].kind is .Folder && rows[2u64].folder == "Projects" && rows[2u64].label == "Projects  (2)"
+    assert rows[3u64].kind is .Note && rows[3u64].depth == 1u64 && rows[3u64].label == "Kickoff"
+    assert rows[4u64].kind is .Note && rows[4u64].label == "Alpha"
+    // collapsing Projects hides its notes
+    let rows2 = sidebar_rows(notes.view_of(), ["Projects".clone()])
+    assert rows2.len() == 3u64
+    assert rows2[1u64].kind is .Note && rows2[1u64].label == "Reading"
+    assert rows2[2u64].kind is .Folder && rows2[2u64].folder == "Projects"
+    assert parent_folder("Projects/Kickoff".clone()) == "Projects"
+    assert parent_folder("Welcome".clone()).is_empty()
+}
+
+test "line_col and count_words" {
+    let text = "one two\nthree four five\n"
+    assert line_col(text, 0u64) == (1u64, 1u64)
+    assert line_col(text, 3u64) == (1u64, 4u64)
+    assert line_col(text, 7u64) == (1u64, 8u64)
+    assert line_col(text, 8u64) == (2u64, 1u64)
+    assert line_col(text, 20u64) == (2u64, 13u64)
+    assert line_col(text, 999u64) == (3u64, 1u64)
+    assert count_words(text) == 5u64
+    assert count_words("  ".clone()) == 0u64
+    assert count_words("".clone()) == 0u64
+    assert count_words("a\tb\r\nc".clone()) == 3u64
+}

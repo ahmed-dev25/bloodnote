@@ -1,0 +1,251 @@
+namespace vellum
+
+// Pure list/format helpers for the GUI (M4/M7 follow-up): search hits with
+// snippets, backlinks with context lines, outgoing link targets, the grouped
+// sidebar rows (top-level folders + notes), cursor line/column and word count.
+// Everything here is pure and unit-tested; the window only draws the results.
+
+pub struct DocHit {
+    pub key: str,
+    pub title: str,
+    pub snippet: str,
+}
+
+fn first_line_of(body: str, max_len: u64) -> str {
+    let lines = body.lines()
+    let i = 0u64
+    while i < lines.len() {
+        let t = lines[i].trim().clone()
+        if !t.is_empty() {
+            if t.len() > max_len { return std.text.join([t[0u64..max_len].clone(), "…"], "") }
+            return t
+        }
+        i += 1u64
+    }
+    "".clone()
+}
+
+// Search hits with a short snippet around the matched phrase/term (or the first
+// non-empty body line for an empty/ tag-only query).
+pub fn search_doc_hits(docs: [NoteDoc], raw: str, limit: u64) -> Vec<DocHit> fails { std.Malformed } {
+    let q = Query.parse(raw)
+    let out: Vec<DocHit> = []
+    let i = 0u64
+    while i < docs.len() && (limit == 0u64 || out.len() < limit) {
+        let doc = docs[i]
+        let keep = if Query.is_empty(q) { true } else { Query.matches(q, doc.key, doc.text)? }
+        if keep {
+            let fm = Frontmatter.parse(doc.text)
+            let title = derived_title(Frontmatter.title(fm), doc.key)?
+            let body = if fm.has { doc.text[fm.body_start..doc.text.len()].clone() } else { doc.text.clone() }
+            let snip = "".clone()
+            match q.phrase {
+                .Some(p) => match snippet(body.clone(), p, 40u64)? {
+                    .Some(s) => snip = s,
+                    .None => {}
+                }
+                .None => {}
+            }
+            if snip.is_empty() {
+                let t = 0u64
+                while t < q.terms.len() && snip.is_empty() {
+                    match snippet(body.clone(), q.terms[t], 40u64)? {
+                        .Some(s) => snip = s,
+                        .None => {}
+                    }
+                    t += 1u64
+                }
+            }
+            if snip.is_empty() { snip = first_line_of(body.clone(), 80u64) }
+            out.push(DocHit { key: doc.key.clone(), title: title, snippet: snip })
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn doc_text(docs: [NoteDoc], key: str) -> str {
+    let i = 0u64
+    while i < docs.len() {
+        if docs[i].key == key { return docs[i].text.clone() }
+        i += 1u64
+    }
+    "".clone()
+}
+
+pub struct BacklinkView {
+    pub key: str,
+    pub title: str,
+    pub context: str,
+}
+
+// Notes linking to `key`, each with the trimmed source line of its first link.
+pub fn backlink_views(idx: LinkIndex, docs: [NoteDoc], key: str) -> Vec<BacklinkView> fails { std.Malformed } {
+    let out: Vec<BacklinkView> = []
+    let seen: Vec<str> = []
+    let edges = LinkIndex.backlinks(idx, key)
+    let i = 0u64
+    while i < edges.len() {
+        let src = edges[i].source.clone()
+        if !seen.contains(src.clone()) {
+            seen.push(src.clone())
+            let text = doc_text(docs, src.clone())
+            let ctx = line_at(text.clone(), edges[i].start)
+            let fm = Frontmatter.parse(text)
+            let title = derived_title(Frontmatter.title(fm), src.clone())?
+            out.push(BacklinkView { key: src.clone(), title: title, context: ctx })
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Distinct resolved notes linked from `source_key`, in encounter order.
+pub fn outgoing_keys(idx: LinkIndex, source_key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < idx.edges.len() {
+        if idx.edges[i].source == source_key && idx.edges[i].target_key != source_key {
+            if !out.contains(idx.edges[i].target_key) { out.push(idx.edges[i].target_key.clone()) }
+        }
+        i += 1u64
+    }
+    out
+}
+
+// ---- sidebar grouping -----------------------------------------------------
+
+@derive(Eq, Copy)
+pub enum SideRowKind {
+    Folder
+    Note
+}
+
+pub struct SideRow {
+    pub kind: SideRowKind,
+    pub label: str,
+    pub folder: str,
+    pub note_index: u64,
+    pub depth: u64,
+}
+
+fn folder_of(key: str) -> str {
+    let cut = 0u64
+    let found = false
+    let i = 0u64
+    while i < key.len() {
+        if key.byte(i) == 47u8 {
+            cut = i
+            found = true
+        }
+        i += 1u64
+    }
+    if found { key[0u64..cut].clone() } else { "".clone() }
+}
+
+fn in_list(items: [str], v: str) -> bool {
+    let i = 0u64
+    while i < items.len() {
+        if items[i] == v { return true }
+        i += 1u64
+    }
+    false
+}
+
+// Rows for the sidebar: notes directly in the vault root first, then one
+// (collapsible) header per top-level folder followed by its notes. Folders are
+// sorted alphabetically; notes keep their `notes` order inside each group.
+pub fn sidebar_rows(notes: [NoteSummary], collapsed: [str]) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    let folders: Vec<str> = []
+    let i = 0u64
+    while i < notes.len() {
+        let f = folder_of(notes[i].key.clone())
+        if !f.is_empty() && !folders.contains(f.clone()) { folders.push(f) }
+        i += 1u64
+    }
+    folders.sort_by(|a: str, b: str| -> std.Ordering {
+        if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    })
+    let r = 0u64
+    while r < notes.len() {
+        if folder_of(notes[r].key.clone()).is_empty() {
+            out.push(SideRow { kind: .Note, label: notes[r].title.clone(), folder: "".clone(), note_index: r, depth: 0u64 })
+        }
+        r += 1u64
+    }
+    let fi = 0u64
+    while fi < folders.len() {
+        let f = folders[fi].clone()
+        let count = 0u64
+        let c = 0u64
+        while c < notes.len() {
+            if folder_of(notes[c].key.clone()) == f { count += 1u64 }
+            c += 1u64
+        }
+        out.push(SideRow {
+            kind: .Folder
+            label: std.text.join([f.clone(), "  (", std.text.show(count), ")"], "")
+            folder: f.clone()
+            note_index: 0u64
+            depth: 0u64,
+        })
+        if !in_list(collapsed, f.clone()) {
+            let k = 0u64
+            while k < notes.len() {
+                if folder_of(notes[k].key.clone()) == f {
+                    out.push(SideRow { kind: .Note, label: notes[k].title.clone(), folder: f.clone(), note_index: k, depth: 1u64 })
+                }
+                k += 1u64
+            }
+        }
+        fi += 1u64
+    }
+    out
+}
+
+// Parent folder prefix of the current note ("Projects/Kickoff" -> "Projects"),
+// used to create a new note beside the open one.
+pub fn parent_folder(key: str) -> str {
+    folder_of(key)
+}
+
+// ---- cursor / word stats --------------------------------------------------
+
+// 1-based (line, column in bytes) of a byte offset in `text`.
+pub fn line_col(text: str, caret0: u64) -> (u64, u64) {
+    let n = text.len()
+    let caret = if caret0 > n { n } else { caret0 }
+    let line = 1u64
+    let col = 1u64
+    let i = 0u64
+    while i < caret {
+        if text.byte(i) == 10u8 {
+            line += 1u64
+            col = 1u64
+        } else {
+            col += 1u64
+        }
+        i += 1u64
+    }
+    (line, col)
+}
+
+// Whitespace-separated token count.
+pub fn count_words(text: str) -> u64 {
+    let words = 0u64
+    let in_word = false
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        let sp = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if sp {
+            in_word = false
+        } else if !in_word {
+            in_word = true
+            words += 1u64
+        }
+        i += 1u64
+    }
+    words
+}

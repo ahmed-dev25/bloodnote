@@ -24,22 +24,22 @@ Only Vellum has real measurements so far (below). Comparator columns and most in
 
 | Metric | How to measure | Target | Vellum | Obsidian | solomd | Lokus |
 |---|---|---|---:|---:|---:|---:|
-| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.74 MB installer + ~7.9 MB binaries | TBD | TBD | TBD |
-| Idle RAM (7-note demo vault) | Working set after 4 s | 35–60 MB | 63.3 MB | TBD | TBD | TBD |
-| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 69.8 MB | TBD | TBD | TBD |
-| Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 690 ms | TBD | TBD | TBD |
-| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,682 ms | TBD | TBD | TBD |
-| Search 10,000 notes (interactive) | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 2,461 ms) | TBD | TBD | TBD |
+| Installed app size | Folder size after installer, excluding user data | 5–15 MB | 2.75 MB installer + ~8.0 MB binaries | TBD | TBD | TBD |
+| Idle RAM (7-note demo vault) | Working set after 4 s | 35–60 MB | 62.5 MB | TBD | TBD | TBD |
+| Idle RAM (10,000-note vault) | Working set after 4 s | 35–60 MB | 72.5 MB | TBD | TBD | TBD |
+| Start to visible window (7-note demo) | Process start → `MainWindowHandle` non-zero | <150 ms | 919 ms | TBD | TBD | TBD |
+| Start to visible window (10,000-note vault) | Process start → `MainWindowHandle` non-zero | <150 ms | 1,207 ms | TBD | TBD | TBD |
+| Search 10,000 notes (interactive) | Keystroke → results drawn | <10 ms | TBD (CLI one-shot: 2,511 ms) | TBD | TBD | TBD |
 | Full frame (sidebar+editor+backlinks) | frame timer | <1 ms | TBD | TBD | TBD | TBD |
 | Scroll frame, 60,000-line note | frame timer | <1 ms | TBD | TBD | TBD | TBD |
 | Command palette open + filter 5,000 | Input → frame | <1 ms | TBD | TBD | TBD | TBD |
-| CLI `read` one note (incl. process start) | fresh `vellum.com read` | — | 24.4 ms | n/a | n/a | n/a |
-| CLI `files` scan (10,000 notes) | fresh `vellum.com files` | — | 224.4 ms | n/a | n/a | n/a |
-| CLI `backlinks` (10,000 notes) | fresh `vellum.com backlinks` | — | 1,521.8 ms | n/a | n/a | n/a |
-| CLI `tasks` (10,000 notes) | fresh `vellum.com tasks` | — | 1,487.1 ms | n/a | n/a | n/a |
-| CLI `search` FTS5 (10,000 notes) | fresh `vellum.com search` | — | 2,461.0 ms | n/a | n/a | n/a |
-| CLI `read` 60,000-line / 6.77 MB note | fresh `vellum.com read` | — | 301.6 ms | n/a | n/a | n/a |
-| CLI `search` 60,000-line / 6.77 MB note | fresh `vellum.com search` | — | 477.7 ms | n/a | n/a | n/a |
+| CLI `read` one note (incl. process start) | fresh `vellum.com read` | — | 40.1 ms | n/a | n/a | n/a |
+| CLI `files` scan (10,000 notes) | fresh `vellum.com files` | — | 507.5 ms | n/a | n/a | n/a |
+| CLI `backlinks` (10,000 notes) | fresh `vellum.com backlinks` | — | 2,081.3 ms | n/a | n/a | n/a |
+| CLI `tasks` (10,000 notes) | fresh `vellum.com tasks` | — | 1,568.7 ms | n/a | n/a | n/a |
+| CLI `search` FTS5 (10,000 notes) | fresh `vellum.com search` | — | 2,510.8 ms | n/a | n/a | n/a |
+| CLI `read` 60,000-line / 6.77 MB note | fresh `vellum.com read` | — | 290.3 ms | n/a | n/a | n/a |
+| CLI `search` 60,000-line / 6.77 MB note | fresh `vellum.com search` | — | 488.8 ms | n/a | n/a | n/a |
 
 ## Rules
 
@@ -62,13 +62,15 @@ Raw JSON: [`bench/results/vellum-cli-2026-12-26-DESKTOP-THNRTN1.json`](../bench/
 
 | Operation (fresh CLI process, includes startup + full scan/index) | Median ms | Runs ms |
 |---|---:|---|
-| `files` (10,000-note scan) | 224.4 | 231.91, 196.21, 224.42 |
-| `read` one note | 24.4 | 22.87, 25.66, 24.38 |
-| `backlinks` one note (scans + builds full link index of 10k notes) | 1,521.8 | 1521.79, 1551.05, 1513.51 |
-| `tasks` (all open tasks across 10k notes) | 1,487.1 | 1629.24, 1487.06, 1366.51 |
-| `search` FTS5 "project 4242" over 10k notes (rebuilds the in-memory index per call) | 2,461.0 | 2537.37, 2461.01, 2428.09 |
-| `read` 60,000-line / 6.77 MB note | 301.6 | 301.5, 312.98, 301.65 |
-| `search` 60,000-line / 6.77 MB note (`needle-59950`) | 477.7 | 477.74, 465.74, 490.68 |
+| `files` (10,000-note scan) | 507.5 | 520.41, 455.78, 507.46 |
+| `read` one note | 40.1 | 40.06, 52.44, 37.73 |
+| `backlinks` one note (scans + builds full link index of 10k notes) | 2,081.3 | 2081.31, 2113.03, 1893.95 |
+| `tasks` (all open tasks across 10k notes) | 1,568.7 | 1568.72, 1754.62, 1525.64 |
+| `search` FTS5 "project 4242" over 10k notes (rebuilds the in-memory index per call) | 2,510.8 | 2611.55, 2510.75, 2487.72 |
+| `read` 60,000-line / 6.77 MB note | 290.3 | 290.26, 286.48, 291.99 |
+| `search` 60,000-line / 6.77 MB note (`needle-59950`) | 488.8 | 529.55, 488.8, 479.72 |
+
+Run-to-run variance on this laptop is large (identical code measured `files` at 224 ms in one run and 507 ms in the next, `backlinks` 1,522 vs 2,081 ms). Treat differences under ~2x as noise; the table above is the latest raw JSON committed in `bench/results/`.
 
 **How these numbers got here (three measured rounds, same fixtures and machine):**
 
@@ -92,11 +94,11 @@ Raw JSON: [`bench/results/vellum-cli-2026-12-26-DESKTOP-THNRTN1.json`](../bench/
 
 | Metric | 7-note demo vault | 10,000-note vault |
 |---|---:|---:|
-| Start → visible window (`MainWindowHandle` non-zero) | 690 ms (751, 690, 637) | 1,682 ms (1682, 1675, 1717) |
-| Working set after 4 s | 63.3 MB (63.3, 63.3, 63.2) | 69.8 MB (69.9, 69.5, 69.9) |
-| Executable size | 1.64 MB (`vellum.exe`), 6.29 MB (`vellum.com`) | same |
+| Start → visible window (`MainWindowHandle` non-zero) | 919 ms (1108, 919, 872) | 1,207 ms (1220, 1158, 1207) |
+| Working set after 4 s | 62.5 MB (62.5, 62.4, 62.5) | 72.5 MB (72.5, 75.2, 71.4) |
+| Executable size | 1.71 MB (`vellum.exe`), 6.30 MB (`vellum.com`) | same |
 
-**Honest reading:** RAM is above the 35–60 MB target (≈63–70 MB with the UI framework loaded), and start-to-window is ~0.7 s on a small vault and ~1.7 s on 10k notes (above the 150 ms goal) because startup synchronously loads and parses every note before the first frame. Both are real losses recorded for v1.1 (lazy/background vault loading, incremental startup listing).
+**Honest reading:** startup now lists the vault keys only and reads note bodies in 96-note batches while the window is already up (10k-note start-to-window went from 1,682 ms to ~1.2 s), but the first frame still builds the visible sidebar rows, so it remains far above the 150 ms goal and slower than the floor on a small vault. RAM is above the 35–60 MB target (≈62–72 MB with the UI framework loaded and all note texts in memory; the link index and task list are built on demand only when their panels are open). Both stay real losses for v1.1.
 
 ### Comparators (Obsidian, solomd, Lokus) — not yet measured
 
