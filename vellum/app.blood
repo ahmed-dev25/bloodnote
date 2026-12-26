@@ -192,7 +192,7 @@ pub fn load_preview_images(mut g: Gui, mut sh: ui.Window) needs { std.sys.Fs, ui
             }
             let bm: Option<Bitmap> = match data {
                 .Some(v) => {
-                    if v.len() > 16000000u64 { .None } else { decode_bmp(v.view_of()) }
+                    if v.len() > 16000000u64 { .None } else { decode_image(v.view_of()) }
                 }
                 .None => .None,
             }
@@ -1598,7 +1598,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                     if g.images[ei].status == 1u8 {
                                         v.image("pv_img_${pi}", ui.Size { w: g.images[ei].dw, h: g.images[ei].dh }, g.images[ei].id)
                                     } else {
-                                        v.text("pv_${pi}", std.text.join([preview_text(line), "  (BMP images are previewed; other formats are labels)"], ""), muted)
+                                        v.text("pv_${pi}", std.text.join([preview_text(line), "  (BMP and PNG images are previewed; other formats are labels)"], ""), muted)
                                     }
                                 }
                                 .None => v.text("pv_${pi}", preview_text(line), muted),
@@ -1773,16 +1773,18 @@ pub fn main() -> u8 {
             load_preview_images(mut g, mut sh)
             process_pending(mut w, mut g)
             let loading = !g.app.pending_notes.is_empty()
-            // Fast probe (150 ms): the open note file changed on disk?
-            if !loading && now >= last_stat + 150u64 {
+            // Fast probe (100 ms): the open note file changed on disk?
+            if !loading && now >= last_stat + 100u64 {
                 last_stat = now
                 if stat_changed(mut g) {
                     rescan_vault(mut g)
                     process_pending(mut w, mut g)
                 }
             }
-            // Folder-stamp watch (250 ms): adds/removes/renames anywhere in the vault.
-            if !loading && now >= last_dirwatch + 250u64 {
+            // Folder-stamp watch: adds/removes/renames anywhere in the vault.
+            // 100 ms when the vault has few folders (cheap stat batch), 250 ms otherwise.
+            let dw_every = if g.dir_stamps.len() <= 64u64 { 100u64 } else { 250u64 }
+            if !loading && now >= last_dirwatch + dw_every {
                 last_dirwatch = now
                 if dirs_changed_for_vault(mut g) {
                     rescan_vault(mut g)

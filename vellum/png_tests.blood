@@ -1,0 +1,194 @@
+namespace vellum
+
+// Tests for the pure-Blood zlib/PNG decoder: stored and fixed-Huffman blocks,
+// a real zlib stream produced by .NET's ZLibStream (dynamic Huffman + LZ77),
+// a real 16x16 RGBA PNG built from an embedded zlib stream, scanline filters,
+// malformed input, and the BMP/PNG magic dispatch.
+
+fn hex_nib(c: u8) -> u64 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_u64() }
+    if c >= 97u8 && c <= 102u8 { return (c - 87u8).to_u64() }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8).to_u64() }
+    0u64
+}
+
+fn hex_bytes(hex: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(hex.len() / 2u64)
+    let i = 0u64
+    while i + 1u64 < hex.len() {
+        let hi = hex_nib(hex.byte(i))
+        let lo = hex_nib(hex.byte(i + 1u64))
+        out.push(((hi << 4u64) | lo).to_u8())
+        i += 2u64
+    }
+    out
+}
+
+fn put_be32(mut b: std.bytes.Bytes, v: u64) {
+    b.push_byte(((v >> 24u64) & 255u64).to_u8())
+    b.push_byte(((v >> 16u64) & 255u64).to_u8())
+    b.push_byte(((v >> 8u64) & 255u64).to_u8())
+    b.push_byte((v & 255u64).to_u8())
+}
+
+fn png_chunk(mut b: std.bytes.Bytes, kind: str, data: [u8]) {
+    put_be32(mut b, data.len())
+    let k = std.bytes.of_str(kind)
+    b.push_bytes(k.view_of())
+    b.push_bytes(data)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+}
+
+// 16x16 RGBA (color type 6, depth 8) PNG: r=x*16+20, g=y*16+40, b=64, a=200+((x+y)%2)*55.
+// IDAT payload is the zlib stream embedded below (made by .NET ZLibStream, Optimal).
+fn png_sample_16() -> Vec<u8> {
+    let zhex = "789c15cea1d946000085d13f0806f88201040308e21b04030806100c20184030806000c1008201843b806000c1008276ffc799e0fcfd121427384d509ee032417582db04f5091e133427784dd09ee0234157829f040509fefb6538ce509ae13c436586eb0cb519ee33346678ced09ae13d434786af0c3d190e32f4f72b505ce0b4407981cb02d5056e0bd417782cd05ce0b5407b818f025d057e0a1414dfa0c27185d20ae7152a2b5c57a8ad705fa1b1c27385d60aef153a2a7c55e8a970507d8306c50d4e1b9437b86c50dde0b6417d83c706cd0d5e1bb437f868d0d5e0a74141f30d3a1c7728ed70dea1b2c37587da0ef71d1a3b3c7768edf0dea1a3c357879e0e07dd3718503ce07440f980cb01d5036e07d40f781cd03ce07540fb808f015d037e06140cdf60c2f184d209e7132a275c4fa89d703fa171c2f384d609ef133a267c4de89970307d8305c50b4e17942fb85c50bde07641fd82c705cd0b5e17b42ff858d0b5e06741c1f20d361c6f28dd70bea172c3f586da0df71b1a373c6f68ddf0bea163c3d7869e0d07db37108a8553a15cb814aa855ba15e78149a8557a15df810ba841fa140dfe0c4f189d213e7272a4f5c9fa83d717fa2f1c4f389d613ef273a4e7c9de83971707e831bc5374e6f94dfb8bc517de3f646fd8dc71bcd375e6fb4dff8b8d175e3e746c1fd0d5e1cbf287d71fea2f2c5f58bda17f72f1a5f3cbf687df1fea2e3c5d78b9e1707ef3708511ce234447988cb10d5216e43d487780cd11ce235447b888f105d217e421484df20c27184d208e7112a235c47a88d701fa131c27384d608ef113a227c45e8897010a17fdf821f9f"
+    let z = hex_bytes(zhex)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes([137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8])
+    let ihdr = std.bytes.Bytes.new()
+    put_be32(mut ihdr, 16u64)
+    put_be32(mut ihdr, 16u64)
+    ihdr.push_byte(8u8)
+    ihdr.push_byte(6u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    png_chunk(mut b, "IHDR", ihdr.view_of())
+    png_chunk(mut b, "IDAT", z.view_of())
+    let empty: Vec<u8> = []
+    png_chunk(mut b, "IEND", empty.view_of())
+    b.into_vec()
+}
+
+test "zlib_decompress decodes a stored block" {
+    // 0x78 0x01 header, one final stored block with "hello hello hello"
+    let data = "hello hello hello"
+    let z = std.bytes.Bytes.new()
+    z.push_byte(120u8)
+    z.push_byte(1u8)
+    z.push_byte(1u8) // BFINAL=1, BTYPE=00
+    z.push_byte(17u8)
+    z.push_byte(0u8)
+    z.push_byte(238u8)
+    z.push_byte(255u8)
+    z.push_str(data)
+    let out = zlib_decompress(z.view_of(), 1024u64) ?? []
+    assert std.text.from_utf8_slice(out.view_of())? == data
+}
+
+test "zlib_decompress decodes a fixed-Huffman block with a back-reference" {
+    // 78 9c + fixed block for "the quick brown fox..." x12 (540 bytes -> 60 bytes), made by .NET ZLibStream.
+    let zhex = "789c2bc94855282ccd4cce56482aca2fcf5348cbaf50c82acd2d2856c82f4b2d5228c94855c849acaa5448c94fd703f34615578d94d00000f724c355"
+    let z = hex_bytes(zhex)
+    let out = zlib_decompress(z.view_of(), 4096u64) ?? []
+    let txt = std.text.from_utf8_slice(out.view_of())?
+    let expect = "the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. "
+    assert txt.len() == 540u64 && txt == expect
+    // a tiny output cap is rejected (decompression bomb guard)
+    assert zlib_decompress(z.view_of(), 100u64) is .None
+}
+
+test "png_unfilter reverses None, Sub, Up, Average and Paeth filters" {
+    // stride 3, bpp 1, 2 rows
+    // row 0: filter None, bytes [10, 20, 30]
+    // row 1: original [5, 9, 23] encoded with Sub = [5, 9-5=4, 23-9=14]
+    let raw = [0u8, 10u8, 20u8, 30u8, 1u8, 5u8, 4u8, 14u8]
+    let out = png_unfilter(raw, 3u64, 2u64, 1u64, 3u64) ?? []
+    assert out.len() == 6u64
+    assert out[0u64] == 10u8 && out[1u64] == 20u8 && out[2u64] == 30u8
+    assert out[3u64] == 5u8 && out[4u64] == 9u8 && out[5u64] == 23u8
+    // row 1 filter Up with [1, 2, 3]: predicted by row 0 -> [11, 22, 33]
+    let raw_up = [0u8, 10u8, 20u8, 30u8, 2u8, 1u8, 2u8, 3u8]
+    let out_up = png_unfilter(raw_up, 3u64, 2u64, 1u64, 3u64) ?? []
+    assert out_up[3u64] == 11u8 && out_up[4u64] == 22u8 && out_up[5u64] == 33u8
+    // row 1 filter Average with zeros: left=second byte of row, up=row 0 -> avg(left, up)
+    // [0, 0, 0] -> out[3]=avg(0,10)=5, out[4]=avg(5,20)=12, out[5]=avg(12,30)=21
+    let raw_avg = [0u8, 10u8, 20u8, 30u8, 3u8, 0u8, 0u8, 0u8]
+    let out_avg = png_unfilter(raw_avg, 3u64, 2u64, 1u64, 3u64) ?? []
+    assert out_avg[3u64] == 5u8 && out_avg[4u64] == 12u8 && out_avg[5u64] == 21u8
+    // row 1 filter Paeth with zeros: left=0, up=10, upleft=0 -> out[3]=10, out[4]=20, out[5]=30
+    let raw_p = [0u8, 10u8, 20u8, 30u8, 4u8, 0u8, 0u8, 0u8]
+    let out_p = png_unfilter(raw_p, 3u64, 2u64, 1u64, 3u64) ?? []
+    assert out_p[3u64] == 10u8 && out_p[4u64] == 20u8 && out_p[5u64] == 30u8
+    // invalid filter type or short input
+    let bad = [9u8, 1u8, 2u8, 3u8]
+    assert png_unfilter(bad, 3u64, 1u64, 1u64, 3u64) is .None
+    assert png_unfilter(raw, 3u64, 5u64, 1u64, 3u64) is .None
+}
+
+test "decode_png decodes a real 16x16 RGBA PNG (zlib dynamic Huffman + LZ77)" {
+    let png = png_sample_16()
+    match decode_png(png.view_of()) {
+        .Some(bm) => {
+            assert bm.w == 16u64 && bm.h == 16u64 && bm.rgba.len() == 1024u64
+            // (0,0): r=20, g=40, b=64, a=200
+            assert bm.rgba[0u64] == 20u8 && bm.rgba[1u64] == 40u8 && bm.rgba[2u64] == 64u8 && bm.rgba[3u64] == 200u8
+            // (1,0): r=36, g=40, b=64, a=255
+            assert bm.rgba[4u64] == 36u8 && bm.rgba[5u64] == 40u8 && bm.rgba[7u64] == 255u8
+            // (15,15): r=(15*16+20)&255=4, g=(15*16+40)&255=24, b=64, a=200+((30)%2)*55=200
+            let last = 15u64 * 16u64 + 15u64
+            assert bm.rgba[last * 4u64] == 4u8 && bm.rgba[last * 4u64 + 1u64] == 24u8 && bm.rgba[last * 4u64 + 2u64] == 64u8 && bm.rgba[last * 4u64 + 3u64] == 200u8
+            // (7,3): r=7*16+20=132, g=3*16+40=88, a=200+((10)%2)*55=200
+            let p = 3u64 * 16u64 + 7u64
+            assert bm.rgba[p * 4u64] == 132u8 && bm.rgba[p * 4u64 + 1u64] == 88u8 && bm.rgba[p * 4u64 + 3u64] == 200u8
+        }
+        .None => assert false,
+    }
+    // decode_image dispatches PNG and BMP, rejects other data
+    assert decode_image(png.view_of()) is .Some(_)
+    assert decode_image(bmp_sample_24().view_of()) is .Some(_)
+    let junk = std.bytes.of_str("GIF89a-not-decoded")
+    assert decode_image(junk.view_of()) is .None
+    // corrupted PNGs are rejected, not crashed on
+    let truncated = png.slice(0u64, 40u64)
+    assert decode_png(truncated.view_of()) is .None
+    let badsig = std.bytes.of_str("XNGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG")
+    assert decode_png(badsig.view_of()) is .None
+}
+
+test "png decoder handles palette, grayscale and gray+alpha images" {
+    // Build tiny 2x1 PNGs from stored-block zlib streams.
+    // 2x1 palette, depth 8: indices [0, 1]; PLTE: red (255,0,0), green (0,255,0)
+    let z = std.bytes.Bytes.new()
+    z.push_byte(120u8)
+    z.push_byte(1u8)
+    z.push_byte(1u8)
+    z.push_byte(3u8) // LEN=3
+    z.push_byte(0u8)
+    z.push_byte(252u8)
+    z.push_byte(255u8)
+    z.push_byte(0u8) // filter byte
+    z.push_byte(0u8) // index 0
+    z.push_byte(1u8) // index 1
+    let b = std.bytes.Bytes.new()
+    b.push_bytes([137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8])
+    let ihdr = std.bytes.Bytes.new()
+    put_be32(mut ihdr, 2u64)
+    put_be32(mut ihdr, 1u64)
+    ihdr.push_byte(8u8)
+    ihdr.push_byte(3u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    png_chunk(mut b, "IHDR", ihdr.view_of())
+    b.push_bytes([0u8, 0u8, 0u8, 6u8]) // PLTE length 6 (CRC ignored by the decoder)
+    b.push_bytes(std.bytes.of_str("PLTE").view_of())
+    b.push_bytes([255u8, 0u8, 0u8, 0u8, 255u8, 0u8])
+    b.push_bytes([0u8, 0u8, 0u8, 0u8])
+    png_chunk(mut b, "IDAT", z.view_of())
+    let empty: Vec<u8> = []
+    png_chunk(mut b, "IEND", empty.view_of())
+    let png = b.into_vec()
+    match decode_png(png.view_of()) {
+        .Some(bm) => {
+            assert bm.w == 2u64 && bm.h == 1u64
+            assert bm.rgba[0u64] == 255u8 && bm.rgba[1u64] == 0u8 && bm.rgba[2u64] == 0u8 && bm.rgba[3u64] == 255u8
+            assert bm.rgba[4u64] == 0u8 && bm.rgba[5u64] == 255u8 && bm.rgba[6u64] == 0u8 && bm.rgba[7u64] == 255u8
+        }
+        .None => assert false,
+    }
+}
