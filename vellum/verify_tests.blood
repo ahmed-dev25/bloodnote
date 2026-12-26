@@ -1,0 +1,85 @@
+namespace vellum
+
+// Property tests (pkg/verify) for the pure core: normalisation, wikilink rewrites,
+// task toggles and frontmatter byte offsets all shrink failing inputs.
+
+fn clean_fragment(s: str) -> str {
+    s.replace("\\", " ").replace("[", "(").replace("]", ")").replace("`", "'").replace("!", ".").replace("\r", " ").replace("\n", " ")
+}
+
+fn rewrite_property_ok(prefix_raw: str, suffix_raw: str) -> bool {
+    let prefix = clean_fragment(prefix_raw)
+    let suffix = clean_fragment(suffix_raw)
+    let src = std.text.join([prefix.clone(), " [[Foo]] mid [[Notes/Foo|a]] [[Foo#H]] end ", suffix.clone()], "")
+    let keys_after = ["Notes/Bar"]
+    let r = rewrite_links(src, "Notes/Foo", "Notes/Bar", keys_after) ?? ("", 0u64)
+    let (text, n) = r
+    if n != 3u64 { return false }
+    if text != std.text.join([prefix.clone(), " [[Bar]] mid [[Notes/Bar|a]] [[Bar#H]] end ", suffix.clone()], "") { return false }
+    let notes: Vec<NoteDoc> = [NoteDoc { key: "Notes/Bar", text: text.clone() }, NoteDoc { key: "Other", text: "no links here".clone() }]
+    let idx = LinkIndex.build(notes.view_of()) ?? LinkIndex { edges: [], unresolved: 0u64 }
+    if idx.unresolved != 0u64 { return false }
+    if idx.edges.len() != 3u64 { return false }
+    let i = 0u64
+    while i < idx.edges.len() {
+        if idx.edges[i].target_key != "Notes/Bar" { return false }
+        i += 1u64
+    }
+    true
+}
+
+test "rewrite_links property: every link resolves to the new key" {
+    verify.property(.{ seed: 11u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        rewrite_property_ok(t.utf8(12), t.utf8(12))
+    }
+}
+
+test "normalize_key property: no trailing .md and no empty segments" {
+    verify.property(.{ seed: 23u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let raw = t.utf8(24)
+        let k = normalize_key(raw) ?? ""
+        if k.is_empty() { return true }
+        let low = ascii_lower(k) ?? ""
+        if low.ends_with(".md") && k.len() > 3u64 { return false }
+        let parts = k.split("/")
+        if parts.len() == 0u64 { return false }
+        let i = 0u64
+        while i < parts.len() {
+            if parts[i].is_empty() { return false }
+            i += 1u64
+        }
+        true
+    }
+}
+
+test "frontmatter property: parsed title always reflects the source" {
+    verify.property(.{ seed: 31u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let title = clean_fragment(t.utf8(16)).trim().clone()
+        let src = std.text.join(["---\ntitle: ", title.clone(), "\nother: x\n---\nbody"], "")
+        let fm = Frontmatter.parse(src)
+        if !fm.has { return false }
+        match Frontmatter.title(fm) {
+            .Some(v) => v == title,
+            .None => false,
+        }
+    }
+}
+
+fn toggled_once_and_back(src: str) -> bool {
+    let ts = Task.parse(src)
+    if ts.len() != 1u64 { return false }
+    let once = Task.toggle(src, ts[0]) ?? ""
+    let ts2 = Task.parse(once)
+    if ts2.len() != 1u64 { return false }
+    if ts2[0].done == ts[0].done { return false }
+    let back = Task.toggle(once, ts2[0]) ?? ""
+    back == src
+}
+
+test "task toggle property: exactly one checkbox flips and flips back" {
+    verify.property(.{ seed: 41u64, trials: 120u64, shrink_replays: 256u64 }) { mut t =>
+        let body = clean_fragment(t.utf8(24))
+        let src = std.text.join(["intro\n  - [ ] ", body, "\nend"], "")
+        toggled_once_and_back(src)
+    }
+}

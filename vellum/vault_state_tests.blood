@@ -1,0 +1,88 @@
+namespace vellum
+
+test "vault state put and remove" {
+    let v = VaultState.new()
+    v.put("A", "hello")
+    assert v.len() == 1u64
+    assert v.text("A") == .Some("hello")
+    assert v.remove("A") == .Some("hello")
+    assert v.remove("A") == .None
+    assert v.contains("A") == false
+}
+
+test "vault state rename rewrites incoming links and backlinks follow" {
+    let v = VaultState.new()
+    v.put("Notes/Old", "old body")
+    v.put("A", "See [[Old]] and [[Notes/Old|alias]]")
+    v.put("B", "Ref [[Old#Top]]")
+    v.put("C", "Unrelated [[A]]")
+    let changed = v.rename("Notes/Old", "Notes/New")?
+    assert changed == 2u64
+    assert v.text("Notes/Old") == .None
+    assert v.text("Notes/New") == .Some("old body")
+    assert v.text("A") == .Some("See [[New]] and [[Notes/New|alias]]")
+    assert v.text("B") == .Some("Ref [[New#Top]]")
+    assert v.text("C") == .Some("Unrelated [[A]]")
+    assert v.backlinks("Notes/New")?.len() == 3u64
+    assert v.backlinks("Notes/Old")?.len() == 0u64
+}
+
+test "vault state rename of missing key is a no-op" {
+    let v = VaultState.new()
+    v.put("A", "x")
+    assert v.rename("Missing", "New")? == 0u64
+    assert v.len() == 1u64
+    assert v.text("A") == .Some("x")
+}
+
+test "vault state remove clears backlinks in index" {
+    let v = VaultState.new()
+    v.put("A", "[[B]]")
+    v.put("B", "body")
+    assert v.backlinks("B")?.len() == 1u64
+    assert v.remove("B") != .None
+    let idx = v.index()?
+    assert idx.unresolved == 1u64
+    assert idx.edges.len() == 0u64
+}
+
+test "vault state rename preserves document count and leaves no link to old key" (seed: u64, mut t: std.Tape) {
+    let v = VaultState.new()
+    v.put("A", "[[B]] and [[Dir/B|b]]")
+    v.put("B", "back to [[A]]")
+    v.put("Dir/B", "second B linking [[A]]")
+    let count = v.len()
+    let steps = 4u64
+    let s = 0u64
+    let cur_key = "B"
+    let cur_title = "B"
+    while s < steps {
+        let suffix = t.pick(97u64) + 1u64
+        let new_title = std.text.join(["B", std.text.show(suffix)], "")
+        let new_key = std.text.join(["Renamed/", new_title.clone()], "")
+        let moved = v.rename(cur_key, new_key.clone())?
+        assert moved > 0u64
+        assert v.len() == count
+        assert v.contains(cur_key) == false
+        let back = v.backlinks(new_key.clone())?
+        assert back.len() >= 1u64
+        let i = 0u64
+        while i < back.len() {
+            assert back[i].source != cur_key
+            i += 1u64
+        }
+        // rename back to a fresh folder so the next step moves it again
+        let next = std.text.join(["Tmp", std.text.show(suffix), "/", new_title.clone()], "")
+        let moved2 = v.rename(new_key.clone(), next.clone())?
+        assert moved2 > 0u64
+        assert v.len() == count
+        // Cleanup: move it back to B so the fixture keys stay stable for the next round.
+        let moved3 = v.rename(next, cur_key.clone())?
+        assert moved3 > 0u64
+        assert v.len() == count
+        s += 1u64
+    }
+    assert cur_title == "B"
+    let idx = v.index()?
+    assert idx.unresolved == 0u64
+}

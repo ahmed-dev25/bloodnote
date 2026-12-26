@@ -1,0 +1,129 @@
+namespace vellum
+
+// Minimal YAML frontmatter reader for vault notes.
+// Reads top-level `key: value` lines only; nested YAML is ignored but preserved.
+// Offsets are byte offsets into the original source.
+
+pub struct Field {
+    pub key: str,
+    pub value: str,
+}
+
+pub struct Frontmatter {
+    pub has: bool,
+    pub body_start: u64,
+    pub fields: Vec<Field>,
+}
+
+fn line_end(src: str, from: u64) -> u64 {
+    let i = from
+    while i < src.len() && src.byte(i) != 10u8 {
+        i += 1u64
+    }
+    i
+}
+
+fn content_end(src: str, from: u64) -> u64 {
+    let e = line_end(src, from)
+    if e > from && src.byte(e - 1u64) == 13u8 { e - 1u64 } else { e }
+}
+
+fn after_newline(src: str, e: u64) -> u64 {
+    if e < src.len() { e + 1u64 } else { e }
+}
+
+fn unquote(v: str) -> str {
+    let t = v.trim()
+    if t.len() >= 2u64 {
+        let first = t.byte(0u64)
+        let last = t.byte(t.len() - 1u64)
+        if (first == 34u8 && last == 34u8) || (first == 39u8 && last == 39u8) {
+            return t[1u64..t.len() - 1u64].clone()
+        }
+    }
+    t.clone()
+}
+
+fn empty() -> Frontmatter {
+    Frontmatter { has: false, body_start: 0u64, fields: [] }
+}
+
+pub fn Frontmatter.parse(src: str) -> Frontmatter {
+    if src.len() < 4u64 || !src.starts_with("---") { return empty() }
+    let first = content_end(src, 0u64)
+    if src[0u64..first].trim() != "---" { return empty() }
+    let first_nl = line_end(src, 0u64)
+    if first_nl >= src.len() { return empty() }
+
+    let fields: Vec<Field> = []
+    let pos = after_newline(src, first_nl)
+    while pos < src.len() {
+        let ce = content_end(src, pos)
+        let raw = src[pos..ce]
+        let trimmed = raw.trim()
+        if trimmed == "---" || trimmed == "..." {
+            return Frontmatter { has: true, body_start: after_newline(src, line_end(src, pos)), fields: fields }
+        }
+        let j = 0u64
+        let colon: Option<u64> = .None
+        while j < raw.len() {
+            if raw.byte(j) == 58u8 { colon = .Some(j); break }
+            j += 1u64
+        }
+        match colon {
+            .Some(c) => {
+                let key = raw[0u64..c].trim().clone()
+                let value = unquote(raw[c + 1u64..raw.len()].trim())
+                if !key.is_empty() { fields.push(Field { key: key, value: value }) }
+            }
+            .None => {}
+        }
+        let nl = line_end(src, pos)
+        if nl >= src.len() { break }
+        pos = nl + 1u64
+    }
+    empty()
+}
+
+pub fn Frontmatter.get(fm: Frontmatter, key: str) -> Option<str> {
+    let i = 0u64
+    while i < fm.fields.len() {
+        if fm.fields[i].key == key {
+            return .Some(fm.fields[i].value.clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Frontmatter.title(fm: Frontmatter) -> Option<str> {
+    Frontmatter.get(fm, "title")
+}
+
+pub fn Frontmatter.tags(fm: Frontmatter) -> Vec<str> {
+    let out: Vec<str> = []
+    let raw = match Frontmatter.get(fm, "tags") {
+        .Some(v) => v,
+        .None => return out,
+    }
+    let t = raw.trim()
+    if t.starts_with("[") && t.ends_with("]") {
+        let inner = t[1u64..t.len() - 1u64].clone()
+        let parts = inner.split(",")
+        let i = 0u64
+        while i < parts.len() {
+            let p = parts[i].trim()
+            if !p.is_empty() { out.push(p.clone()) }
+            i += 1u64
+        }
+    } else if !t.is_empty() {
+        let parts = t.split(" ")
+        let i = 0u64
+        while i < parts.len() {
+            let p = parts[i].trim()
+            if !p.is_empty() { out.push(p.clone()) }
+            i += 1u64
+        }
+    }
+    out
+}

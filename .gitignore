@@ -1,0 +1,164 @@
+# ============================================================================
+# Vellum — open-source .gitignore
+#
+# PUBLIC: source (*.blood), scripts/, README.md, AGENTS.md, LICENSE, docs/*.md
+# IGNORED: build outputs, installed toolchains, local vaults/notes, personal
+#          config, secrets, signing keys, OS/IDE scratch files.
+#
+# Before committing: `git status --ignored --short` and `git check-ignore -v <file>`
+# Never force-add a file matching the private patterns below.
+# ============================================================================
+
+# --- Build outputs and binaries ---------------------------------------------
+/target/
+/dist/
+/build/
+/out/
+/bin/
+/tools/
+*.exe
+*.com
+*.dll
+*.pdb
+*.obj
+*.o
+*.ilk
+*.exp
+*.lib
+*.msi
+*.appx
+*.wasm
+*.a
+*.so
+*.dylib
+*.iso
+
+# --- Blood toolchain, packages, caches ---------------------------------------
+/.blood/
+/.blood-bin/
+/.tools/
+*.local.blood
+.blood-cache/
+package.lock.local
+/BLOOD/
+/blood-*/
+.env.blood
+
+# --- Local project files / private working directories ----------------------
+/local/
+/.local/
+/private/
+/.private/
+/personal/
+/scratch/
+/drafts/
+/notes/
+/my-notes/
+/vault/
+/vaults/
+/workspace/
+/_local/
+/docs/local/
+/docs/private/
+/docs/drafts/
+/scripts/local/
+/bench/local/
+/bench/results/*.tmp
+.blood-workspace
+*.code-workspace
+
+# --- Local / personal Markdown and notes (project docs stay public) ----------
+**/.obsidian/**
+**/.trilium/**
+**/.notion/**
+*.local.md
+*.private.md
+*.personal.md
+*.draft.md
+*.scratch.md
+*-local.md
+*-private.md
+*-personal.md
+NOTES.md
+TODO.md
+TODO.local.md
+SCRATCH.md
+DAILY.md
+Inbox.md
+Journal.md
+/YYYY-MM-DD.md
+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md
+
+# --- App runtime state and user data (never commit) --------------------------
+/state.json
+/recovery/
+/index.db
+/index.db-*
+/vellum.db
+/vellum.db-*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/config.json
+/settings.json
+/recent.json
+/cache/
+
+# --- Secrets, credentials, signing keys --------------------------------------
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+*.cer
+*.crt
+*.snk
+*.token
+*.secret
+*.secrets
+credentials.*
+secrets.*
+auth.json
+signing.json
+signing.ps1.local
+*.ovpn
+id_rsa*
+id_ed25519*
+*.netrc
+*.npmrc
+*.pypirc
+
+# --- IDE, editor and OS scratch ---------------------------------------------
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.swp
+*.swo
+*~
+~$*
+*.bak
+*.orig
+*.tmp
+*.temp
+*.log
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# --- Node / Python helper scratch (if used by build or benchmark scripts) ----
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/

@@ -1,0 +1,60 @@
+namespace vellum
+
+test "frontmatter reads simple key/value pairs and body offset" {
+    let src = "---\ntitle: Hello\ntags: [a, b]\n---\nBody here\n"
+    let fm = Frontmatter.parse(src)
+    assert fm.has
+    assert Frontmatter.get(fm, "title") == .Some("Hello")
+    assert src[fm.body_start..src.len()] == "Body here\n"
+}
+
+test "frontmatter handles CRLF and quotes" {
+    let src = "---\r\ntitle: \"My Title\"\r\nstatus: 'draft'\r\n---\r\nBody\r\n"
+    let fm = Frontmatter.parse(src)
+    assert fm.has
+    assert Frontmatter.get(fm, "title") == .Some("My Title")
+    assert Frontmatter.get(fm, "status") == .Some("draft")
+    assert src[fm.body_start..src.len()] == "Body\r\n"
+}
+
+test "frontmatter missing or unclosed returns empty" {
+    assert Frontmatter.parse("Just text").has == false
+    assert Frontmatter.parse("---\ntitle: x\n").has == false
+    let fm = Frontmatter.parse("---\nnot yaml line\n---\nB")
+    assert fm.has
+    assert fm.fields.len() == 0u64
+    assert src_body(fm, "---\nnot yaml line\n---\nB") == "B"
+}
+
+fn src_body(fm: Frontmatter, src: str) -> str {
+    src[fm.body_start..src.len()].clone()
+}
+
+test "frontmatter tags parse inline and bracketed lists" {
+    let a = Frontmatter.parse("---\ntags: [alpha, beta, gamma]\n---\n")
+    let ta = Frontmatter.tags(a)
+    assert ta.len() == 3u64
+    assert ta[0] == "alpha" && ta[2] == "gamma"
+
+    let b = Frontmatter.parse("---\ntags: one two\n---\n")
+    let tb = Frontmatter.tags(b)
+    assert tb.len() == 2u64
+    assert tb[1] == "two"
+}
+
+test "frontmatter title returns none when absent" {
+    let fm = Frontmatter.parse("---\nstatus: ok\n---\n")
+    assert Frontmatter.title(fm) == .None
+    assert Frontmatter.get(fm, "status") == .Some("ok")
+}
+
+test "frontmatter parse never changes body_start on non-frontmatter" (seed: u64, mut t: std.Tape) {
+    let s = t.utf8(40)
+    let fm = Frontmatter.parse(s)
+    if fm.has {
+        assert fm.body_start <= s.len()
+        assert fm.body_start == 0u64 || s.byte(fm.body_start - 1u64) == 10u8
+    } else {
+        assert fm.body_start == 0u64
+    }
+}

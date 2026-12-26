@@ -1,0 +1,99 @@
+namespace vellum
+
+fn sample_notes() -> Vec<NoteDoc> {
+    [
+        NoteDoc { key: "Projects/Idea", text: "Links to [[Meeting]] and [[Notes/Plan|the plan]].\n" },
+        NoteDoc { key: "Notes/Plan", text: "See [[Idea#Goals]] and [[Missing]] and ![[diagram.png]].\n" },
+        NoteDoc { key: "Archive/2025/Meeting", text: "Back to [[Projects/Idea]].\n" },
+        NoteDoc { key: "Assets/diagram.png", text: "" },
+    ]
+}
+
+test "link index resolves short paths, aliases, headings and embeds" {
+    let notes = sample_notes()
+    let idx = LinkIndex.build(notes.view_of())?
+    assert idx.edges.len() == 5u64
+    assert idx.unresolved == 1u64
+    assert idx.edges[0].source == "Projects/Idea"
+    assert idx.edges[0].target_key == "Archive/2025/Meeting"
+    assert idx.edges[1].target_key == "Notes/Plan"
+    assert idx.edges[1].target_raw == "Notes/Plan"
+    assert idx.edges[2].target_key == "Projects/Idea"
+    assert idx.edges[3].embed == true
+    assert idx.edges[3].target_key == "Assets/diagram.png"
+    assert idx.edges[4].embed == false
+}
+
+test "backlinks lists all notes linking to a key" {
+    let notes = sample_notes()
+    let idx = LinkIndex.build(notes.view_of())?
+    let back = LinkIndex.backlinks(idx, "Projects/Idea")
+    assert back.len() == 2u64
+    assert back[0].source == "Notes/Plan"
+    assert back[1].source == "Archive/2025/Meeting"
+}
+
+test "line_at extracts trimmed context line" {
+    let src = "first\n  See [[Idea]] here  \r\nlast"
+    let at = src.find("[[Idea]]") ?? 0u64
+    assert line_at(src, at) == "See [[Idea]] here"
+}
+
+test "rewrite_links renames bare link and preserves heading and alias" {
+    let src = "a [[Meeting#Agenda|agenda]] b [[Meeting]] c [[Other]]\n"
+    let keys = ["Notes/Meeting", "Notes/Other", "Notes/Standup"]
+    let (out, n) = rewrite_links(src, "Notes/Meeting", "Notes/Standup", keys)?
+    assert n == 2u64
+    assert out == "a [[Standup#Agenda|agenda]] b [[Standup]] c [[Other]]\n"
+}
+
+test "rewrite_links keeps bare title when moving folders" {
+    let src = "[[Meeting]] and [[Archive/Meeting]]\n"
+    let keys_after = ["Work/Meeting"]
+    let (out, n) = rewrite_links(src, "Archive/Meeting", "Work/Meeting", keys_after)?
+    assert n == 2u64
+    assert out == "[[Meeting]] and [[Work/Meeting]]\n"
+}
+
+test "rewrite_links updates bare link when note is renamed" {
+    let src = "[[Foo]] and [[Notes/Foo|alias]] and [[Foo#H]]\n"
+    let keys_after = ["Notes/Bar"]
+    let (out, n) = rewrite_links(src, "Notes/Foo", "Notes/Bar", keys_after)?
+    assert n == 3u64
+    assert out == "[[Bar]] and [[Notes/Bar|alias]] and [[Bar#H]]\n"
+}
+
+test "rewrite_links handles path links and embeds" {
+    let src = "![[Old/pic.png]] [[Old/doc|doc]]\n"
+    let keys = ["Old/doc", "Old/pic.png", "New/pic.png", "New/doc"]
+    let (out, n) = rewrite_links(src, "Old/pic.png", "New/pic.png", keys)?
+    assert n == 1u64
+    assert out == "![[New/pic.png]] [[Old/doc|doc]]\n"
+}
+
+test "rewrite_links leaves code spans untouched and is idempotent" {
+    let src = "`[[Meeting]]` [[Meeting]]\n"
+    let keys = ["Notes/Meeting", "Notes/Standup"]
+    let (out, n) = rewrite_links(src, "Notes/Meeting", "Notes/Standup", keys)?
+    assert n == 1u64
+    assert out == "`[[Meeting]]` [[Standup]]\n"
+    let (again, n2) = rewrite_links(out, "Notes/Meeting", "Notes/Standup", keys)?
+    assert n2 == 0u64 && again == out
+}
+
+test "rewrite_links with no matches returns identical text" {
+    let src = "# Heading\nNo links here.\n"
+    let keys = ["A"]
+    let (out, n) = rewrite_links(src, "A", "B", keys)?
+    assert n == 0u64 && out == src
+}
+
+test "rewrite_links preserves bytes outside links" (seed: u64, mut t: std.Tape) {
+    let a = t.utf8(16).replace("\n", " ").replace("[", "(").replace("]", ")")
+    let b = t.utf8(16).replace("\n", " ").replace("[", "(").replace("]", ")")
+    let src = std.text.join(["pre ", a.clone(), " [[Meeting]] mid ", b.clone(), " [[Meeting|m]] post"], "")
+    let keys = ["Notes/Meeting", "Notes/Standup"]
+    let (out, n) = rewrite_links(src, "Notes/Meeting", "Notes/Standup", keys)?
+    assert n == 2u64
+    assert out == std.text.join(["pre ", a, " [[Standup]] mid ", b, " [[Standup|m]] post"], "")
+}

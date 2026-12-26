@@ -1,0 +1,79 @@
+namespace vellum
+
+@tag("native") test "vault fs scan finds markdown and skips config dirs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v/Notes")?
+        std.sys.Fs.make_dir_all("v/.obsidian")?
+        std.sys.Fs.make_dir_all("v/node_modules")?
+        write_note("v", "Notes/Idea", "hello")?
+        write_note("v", "Root", "root note")?
+        write_note("v", "Notes/image.png", "not markdown")?
+        std.sys.Fs.write_atomic("v/.obsidian/app.json", std.bytes.of_str("{}").view_of())?
+        let keys = scan_markdown("v")?
+        assert keys.contains("Notes/Idea")
+        assert keys.contains("Root")
+        assert keys.len() == 2u64
+    }
+}
+
+@tag("native") test "vault fs write read overwrite and delete" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "A", "first")?
+        assert read_note("v", "A")? == "first"
+        write_note("v", "A", "second")?
+        assert read_note("v", "A")? == "second"
+        delete_note("v", "A")?
+        assert scan_markdown("v")?.len() == 0u64
+    }
+}
+
+@tag("native") test "vault fs write creates nested folders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "Projects/2026/Plan", "content")?
+        assert read_note("v", "Projects/2026/Plan")? == "content"
+        assert scan_markdown("v")? == ["Projects/2026/Plan"]
+    }
+}
+
+@tag("native") test "vault fs rename rewrites links across the vault" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v/Notes")?
+        write_note("v", "Notes/Old", "old body [[Other]]")?
+        write_note("v", "Other", "other body")?
+        write_note("v", "A", "See [[Old]] and [[Notes/Old|alias]]")?
+        write_note("v", "B", "Ref [[Old#Top]]")?
+        let changed = rename_note("v", "Notes/Old", "Notes/New")?
+        assert changed == 2u64
+        assert read_note("v", "Notes/New")? == "old body [[Other]]"
+        assert read_note("v", "A")? == "See [[New]] and [[Notes/New|alias]]"
+        assert read_note("v", "B")? == "Ref [[New#Top]]"
+        let idx = index_vault("v")?
+        assert idx.unresolved == 0u64
+        let i = 0u64
+        while i < idx.edges.len() {
+            assert idx.edges[i].target_key != "Notes/Old"
+            i += 1u64
+        }
+    }
+}
+
+@tag("native") test "vault fs index matches in-memory state" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v/Projects")?
+        write_note("v", "Projects/Idea", "go [[Meeting]]")?
+        write_note("v", "Archive/Meeting", "back [[Idea]]")?
+        let idx = index_vault("v")?
+        assert idx.edges.len() == 2u64
+        assert idx.unresolved == 0u64
+        let back = LinkIndex.backlinks(idx, "Projects/Idea")
+        assert back.len() == 1u64 && back[0].source == "Archive/Meeting"
+    }
+}
+
+test "daily_key builds folder paths safely" {
+    assert daily_key("", "2026-12-26")? == "2026-12-26"
+    assert daily_key("Daily/Notes", "2026-12-26")? == "Daily/Notes/2026-12-26"
+    assert daily_key("Daily\\", "2026-12-26")? == "Daily/2026-12-26"
+}

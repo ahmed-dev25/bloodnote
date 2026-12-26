@@ -1,0 +1,130 @@
+namespace vellum
+
+// Pure path and vault-key rules. No host access (caps: []).
+// Keys are vault-relative POSIX paths with no extension, e.g. "Projects/Notes/Idea".
+
+pub fn ascii_lower(s: str) -> str fails { std.Malformed } {
+    let b = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if c >= 65u8 && c <= 90u8 {
+            b.push_byte(c + 32u8)
+        } else {
+            b.push_byte(c)
+        }
+        i += 1u64
+    }
+    std.text.from_utf8_slice(b.view_of())?
+}
+
+pub fn is_markdown(path: str) -> bool fails { std.Malformed } {
+    ascii_lower(path)?.ends_with(".md")
+}
+
+pub fn is_ignored_segment(part: str) -> bool {
+    part == ".obsidian" || part == ".git" || part == ".trilium" ||
+    part == "node_modules" || part == ".DS_Store" ||
+    (part.starts_with(".") && part.len() > 1u64)
+}
+
+pub fn should_skip_path(path: str) -> bool fails { std.Malformed } {
+    if is_markdown(path)? { return false }
+    let segs = path.replace("\\", "/").split("/")
+    let i = 0u64
+    while i < segs.len() {
+        if is_ignored_segment(segs[i]) { return true }
+        i += 1u64
+    }
+    false
+}
+
+// Convert any platform path to a canonical lookup key:
+// backslashes -> slashes, "./" and duplicate slashes removed,
+// trailing slash removed, single trailing ".md" (any ASCII case) removed.
+pub fn normalize_key(path: str) -> str fails { std.Malformed } {
+    let p = path.replace("\\", "/")
+    let segs = p.split("/")
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < segs.len() {
+        let seg = segs[i].clone()
+        if seg == "" || seg == "." {
+            i += 1u64
+            continue
+        }
+        out.push(seg)
+        i += 1u64
+    }
+    if out.is_empty() { return "" }
+    let last = out[out.len() - 1u64].clone()
+    let low = ascii_lower(last)?
+    if low.ends_with(".md") && last.len() > 3u64 {
+        out[out.len() - 1u64] = last[0..last.len() - 3u64].clone()
+    }
+    std.text.join(out, "/")
+}
+
+pub fn note_title(path: str) -> str fails { std.Malformed } {
+    let k = normalize_key(path)?
+    let segs = k.split("/")
+    segs[segs.len() - 1u64].clone()
+}
+
+pub fn parent_key(key: str) -> Option<str> {
+    let segs = key.split("/")
+    if segs.len() <= 1u64 { return .None }
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < segs.len() - 1u64 {
+        out.push(segs[i].clone())
+        i += 1u64
+    }
+    .Some(std.text.join(out, "/"))
+}
+
+// Obsidian Tier-1 short-path resolution.
+// Exact match wins; otherwise shortest suffix on a "/" boundary; ties broken
+// lexicographically (ASCII-lowercase) for deterministic behavior.
+pub fn resolve_short_path(target: str, keys: [str]) -> Option<str> fails { std.Malformed } {
+    let needle = normalize_key(target)?
+    if needle.is_empty() { return .None }
+    let low_needle = ascii_lower(needle)?
+    let best: Option<str> = .None
+
+    let i = 0u64
+    while i < keys.len() {
+        let key = keys[i].clone()
+        let low_key = ascii_lower(key)?
+        let exact = low_key == low_needle
+        let suffix = !exact &&
+            low_key.len() >= low_needle.len() + 1u64 &&
+            low_key.ends_with(low_needle) &&
+            low_key.byte(low_key.len() - low_needle.len() - 1u64) == 47u8
+        if exact || suffix {
+            let better = match best {
+                .None => true,
+                .Some(prev) => {
+                    let prev_low = ascii_lower(prev)?
+                    if exact && prev_low != low_needle { true }
+                    else if !exact && prev_low == low_needle { false }
+                    else if key.len() < prev.len() { true }
+                    else if key.len() == prev.len() && low_key < prev_low { true }
+                    else { false }
+                }
+            }
+            if better {
+                best = .Some(key.clone())
+            }
+        }
+        i += 1u64
+    }
+    best
+}
+
+pub fn derived_title(frontmatter_title: Option<str>, path: str) -> str fails { std.Malformed } {
+    match frontmatter_title {
+        .Some(t) => if t.trim().is_empty() { note_title(path)? } else { t.trim().clone() }
+        .None => note_title(path)?
+    }
+}

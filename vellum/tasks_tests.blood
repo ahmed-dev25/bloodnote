@@ -1,0 +1,72 @@
+namespace vellum
+
+test "tasks parse open, done, stars and indentation" {
+    let src = "- [ ] One\n- [x] Two\n  * [X] Three\n+ [ ] Four\nnot a task\n"
+    let ts = Task.parse(src)
+    assert ts.len() == 4u64
+    assert ts[0].done == false && ts[0].text == "One"
+    assert ts[1].done && ts[1].text == "Two"
+    assert ts[2].done && ts[2].text == "Three" && ts[2].line == 2u64
+    assert ts[3].done == false && ts[3].text == "Four"
+    assert Task.open_count(ts) == 2u64
+}
+
+test "tasks ignore invalid checkboxes" {
+    assert Task.parse("- [y] nope\n-[ ] no space\n-[x]no\n- [ ]\n").len() == 1u64
+    assert Task.parse("- [ ]\n")[0].text == ""
+}
+
+test "tasks extract emoji due and completed dates" {
+    let src = "- [ ] Ship it 📅 2026-12-30\n- [x] Done ✅ 2026-12-20 📅 2026-12-19\n"
+    let ts = Task.parse(src)
+    assert ts[0].due == .Some("2026-12-30")
+    assert ts[0].completed == .None
+    assert ts[1].due == .Some("2026-12-19")
+    assert ts[1].completed == .Some("2026-12-20")
+}
+
+test "tasks ignore malformed emoji dates" {
+    let ts = Task.parse("- [ ] Bad 📅 2026-1-3\n- [ ] Bad ✅ nope\n")
+    assert ts[0].due == .None
+    assert ts[1].completed == .None
+}
+
+test "tasks toggle flips exactly one byte" {
+    let src = "Line\n  - [ ] Task\nEnd\n"
+    let ts = Task.parse(src)
+    let t = ts[0]
+    let on = Task.toggle(src, t)
+    assert on == .Some("Line\n  - [x] Task\nEnd\n")
+    let t2 = t.clone()
+    let back = Task.toggle(on ?? "", t2)
+    assert back == .Some(src)
+}
+
+test "tasks toggle rejects stale offsets" {
+    let src = "hello\n"
+    let fake = Task { line: 0u64, check_at: 0u64, done: false, text: "", due: .None, completed: .None }
+    assert Task.toggle(src, fake) == .None
+}
+
+test "tasks due filter includes only dated tasks on or before today" {
+    let ts = Task.parse("- [ ] a 📅 2026-12-25\n- [ ] b 📅 2026-12-31\n- [ ] c\n- [x] d 📅 2026-01-01\n")
+    let due = Task.due_on_or_before(ts, "2026-12-26")
+    assert due.len() == 2u64
+    assert due[0].text == "a 📅 2026-12-25" && due[1].text == "d 📅 2026-01-01"
+}
+
+test "tasks toggle is its own inverse for parsed tasks" (seed: u64, mut t: std.Tape) {
+    let prefix = t.utf8(20)
+    let body = t.utf8(20)
+    let suffix = t.utf8(20)
+    let line = prefix.replace("\n", " ")
+    let src = std.text.join(["x\n", "- [ ] ", body.replace("\n", " "), "\n", suffix], "")
+    let ts = Task.parse(src)
+    if ts.len() > 0u64 {
+        let a = Task.toggle(src, ts[0]) ?? ""
+        let ts2 = Task.parse(a)
+        assert ts2.len() == ts.len()
+        let b = Task.toggle(a, ts2[0]) ?? ""
+        assert b == src
+    }
+}

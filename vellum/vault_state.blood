@@ -1,0 +1,100 @@
+namespace vellum
+
+// Pure in-memory vault model: the same add / remove / rename semantics the
+// filesystem vault layer will use, so link invariants can be tested without disk.
+// Keys are normalized vault-relative paths without ".md".
+
+pub struct VaultState {
+    pub docs: Map<str, str>,
+}
+
+pub fn VaultState.new() -> VaultState {
+    VaultState { docs: Map.new<str, str>() }
+}
+
+pub fn VaultState.len(s: VaultState) -> u64 {
+    s.docs.len()
+}
+
+pub fn VaultState.contains(s: VaultState, key: str) -> bool {
+    s.docs.contains(key)
+}
+
+pub fn VaultState.text(s: VaultState, key: str) -> Option<str> {
+    s.docs.lookup(key)
+}
+
+pub fn VaultState.keys(s: VaultState) -> Vec<str> {
+    let out: Vec<str> = []
+    let ks = s.docs.keys_view()
+    let i = 0u64
+    while i < ks.len() {
+        out.push(ks[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+pub fn VaultState.notes(s: VaultState) -> Vec<NoteDoc> {
+    let out: Vec<NoteDoc> = []
+    let ks = s.keys()
+    let i = 0u64
+    while i < ks.len() {
+        match s.docs.lookup(ks[i].clone()) {
+            .Some(t) => out.push(NoteDoc { key: ks[i].clone(), text: t.clone() }),
+            .None => {}
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn VaultState.put(mut s: VaultState, key: str, text: str) {
+    s.docs.insert(key.clone(), text.clone())
+}
+
+pub fn VaultState.remove(mut s: VaultState, key: str) -> Option<str> {
+    s.docs.remove(key.clone())
+}
+
+// Move/rename a note and rewrite every wikilink that pointed at it.
+// Returns the number of notes whose text was rewritten.
+pub fn VaultState.rename(mut s: VaultState, old_key: str, new_key: str) -> u64 fails { std.Malformed } {
+    let moved = match s.docs.remove(old_key.clone()) {
+        .Some(t) => t,
+        .None => return 0u64,
+    }
+    let keys_after = s.keys()
+    keys_after.push(new_key.clone())
+    s.docs.insert(new_key.clone(), moved)
+
+    let rewritten = 0u64
+    let ks = s.keys()
+    let i = 0u64
+    while i < ks.len() {
+        let k = ks[i].clone()
+        match s.docs.lookup(k.clone()) {
+            .Some(cur) => {
+                let r = rewrite_links(cur, old_key, new_key, keys_after.view_of())?
+                let (next, n) = r
+                if n > 0u64 {
+                    s.docs.insert(k.clone(), next)
+                    rewritten += 1u64
+                }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+    rewritten
+}
+
+pub fn VaultState.index(s: VaultState) -> LinkIndex fails { std.Malformed } {
+    let ns = s.notes()
+    LinkIndex.build(ns.view_of())?
+}
+
+pub fn VaultState.backlinks(s: VaultState, key: str) -> Vec<LinkEdge> fails { std.Malformed } {
+    let idx = s.index()?
+    LinkIndex.backlinks(idx, key)
+}

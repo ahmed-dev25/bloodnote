@@ -1,0 +1,179 @@
+namespace vellum
+
+// Vault-wide wikilink index built on the MIT `wikilink` package.
+// All offsets are byte offsets into the original Markdown source.
+
+pub struct NoteDoc {
+    pub key: str,
+    pub text: str,
+}
+
+pub struct LinkEdge {
+    pub source: str,
+    pub target_key: str,
+    pub target_raw: str,
+    pub start: u64,
+    pub end: u64,
+    pub embed: bool,
+}
+
+pub struct LinkIndex {
+    pub edges: Vec<LinkEdge>,
+    pub unresolved: u64,
+}
+
+fn is_embed_at(text: str, link_start: u64) -> bool {
+    link_start > 0u64 && text.byte(link_start - 1u64) == 33u8
+}
+
+pub fn LinkIndex.build(notes: [NoteDoc]) -> LinkIndex fails { std.Malformed } {
+    let keys: Vec<str> = []
+    let n = 0u64
+    while n < notes.len() {
+        keys.push(notes[n].key.clone())
+        n += 1u64
+    }
+    let edges: Vec<LinkEdge> = []
+    let unresolved = 0u64
+    let d = 0u64
+    while d < notes.len() {
+        let doc = notes[d]
+        let links = wikilink.parse_links(doc.text)
+        let li = 0u64
+        while li < links.len() {
+            let l = links[li]
+            if !l.target.is_empty() {
+                let resolved = resolve_short_path(l.target, keys)?
+                match resolved {
+                    .Some(k) => edges.push(LinkEdge {
+                        source: doc.key.clone(),
+                        target_key: k.clone(),
+                        target_raw: l.target.clone(),
+                        start: l.start,
+                        end: l.end,
+                        embed: is_embed_at(doc.text, l.start),
+                    }),
+                    .None => unresolved += 1u64,
+                }
+            }
+            li += 1u64
+        }
+        d += 1u64
+    }
+    LinkIndex { edges: edges, unresolved: unresolved }
+}
+
+pub fn LinkIndex.backlinks(idx: LinkIndex, key: str) -> Vec<LinkEdge> {
+    let out: Vec<LinkEdge> = []
+    let i = 0u64
+    while i < idx.edges.len() {
+        if idx.edges[i].target_key == key {
+            out.push(LinkEdge {
+                source: idx.edges[i].source.clone(),
+                target_key: idx.edges[i].target_key.clone(),
+                target_raw: idx.edges[i].target_raw.clone(),
+                start: idx.edges[i].start,
+                end: idx.edges[i].end,
+                embed: idx.edges[i].embed,
+            })
+        }
+        i += 1u64
+    }
+    out
+}
+
+// Trimmed text of the line that contains byte offset `at`.
+pub fn line_at(src: str, at: u64) -> str {
+    let start = if at > src.len() { src.len() } else { at }
+    while start > 0u64 && src.byte(start - 1u64) != 10u8 { start -= 1u64 }
+    let end = if at > src.len() { src.len() } else { at }
+    while end < src.len() && src.byte(end) != 10u8 { end += 1u64 }
+    let ce = end
+    if ce > start && src.byte(ce - 1u64) == 13u8 { ce -= 1u64 }
+    src[start..ce].trim().clone()
+}
+
+struct Edit {
+    start: u64,
+    end: u64,
+    repl: str,
+}
+
+fn replacement_target(raw: str, new_key: str, keys: [str]) -> str fails { std.Malformed } {
+    if raw.contains("/") { return new_key.clone() }
+    let title = note_title(new_key)?
+    let found = resolve_short_path(title, keys)?
+    match found {
+        .Some(k) => if k == new_key { title } else { new_key.clone() },
+        .None => new_key.clone(),
+    }
+}
+
+fn build_link_replacement(link: wikilink.WikiLink, new_key: str, keys: [str]) -> str fails { std.Malformed } {
+    let parts: Vec<str> = []
+    parts.push("[[".clone())
+    parts.push(replacement_target(link.target, new_key, keys)?)
+    match link.heading {
+        .Some(h) => {
+            parts.push("#".clone())
+            parts.push(h.clone())
+        }
+        .None => {}
+    }
+    match link.alias {
+        .Some(a) => {
+            parts.push("|".clone())
+            parts.push(a.clone())
+        }
+        .None => {}
+    }
+    parts.push("]]".clone())
+    std.text.join(parts, "")
+}
+
+// Rewrite every wikilink in `src` that resolved to `old_key` before a rename
+// so it points at `new_key` after the rename.
+// `keys_after` is the vault key set AFTER the rename (it contains `new_key`,
+// not `old_key`). Links are resolved against the pre-rename key set, and bare
+// titles are kept when the new location can still be reached by bare title.
+// Returns the new text and the number of links changed.
+// Replacements are applied as ascending non-overlapping byte ranges, so offsets
+// remain valid and text outside links is preserved byte for byte.
+pub fn rewrite_links(src: str, old_key: str, new_key: str, keys_after: [str]) -> (str, u64) fails { std.Malformed } {
+    let before_keys: Vec<str> = []
+    let k0 = 0u64
+    while k0 < keys_after.len() {
+        if keys_after[k0] != new_key { before_keys.push(keys_after[k0].clone()) }
+        k0 += 1u64
+    }
+    before_keys.push(old_key.clone())
+
+    let links = wikilink.parse_links(src)
+    let edits: Vec<Edit> = []
+    let i = 0u64
+    while i < links.len() {
+        let l = links[i]
+        if !l.target.is_empty() {
+            let resolved = resolve_short_path(l.target, before_keys.view_of())?
+            match resolved {
+                .Some(k) => if k == old_key {
+                    edits.push(Edit { start: l.start, end: l.end, repl: build_link_replacement(l, new_key, keys_after)? })
+                },
+                .None => {}
+            }
+        }
+        i += 1u64
+    }
+    if edits.is_empty() { return (src.clone(), 0u64) }
+    let out: Vec<str> = []
+    let cursor = 0u64
+    let e = 0u64
+    while e < edits.len() {
+        out.push(src[cursor..edits[e].start].clone())
+        out.push(edits[e].repl.clone())
+        cursor = edits[e].end
+        e += 1u64
+    }
+    out.push(src[cursor..src.len()].clone())
+    (std.text.join(out, ""), edits.len())
+}

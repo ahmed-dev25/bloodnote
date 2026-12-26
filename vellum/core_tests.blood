@@ -1,0 +1,100 @@
+namespace vellum
+
+test "ascii_lower handles ASCII and leaves UTF-8 intact" {
+    assert ascii_lower("Hello World")? == "hello world"
+    assert ascii_lower("Café/ÄÖÜ")? == "café/ÄÖÜ"
+    assert ascii_lower("123_- .md")? == "123_- .md"
+}
+
+test "is_markdown accepts any ASCII case of .md" {
+    assert is_markdown("note.md")?
+    assert is_markdown("Note.MD")?
+    assert is_markdown("Folder/mX.d")? == false
+    assert is_markdown("note.md.bak")? == false
+    assert is_markdown("notes")? == false
+    assert is_markdown("a.mд")? == false
+}
+
+test "is_ignored_segment covers Obsidian and hidden config dirs" {
+    assert is_ignored_segment(".obsidian")
+    assert is_ignored_segment(".git")
+    assert is_ignored_segment(".trilium")
+    assert is_ignored_segment("node_modules")
+    assert is_ignored_segment(".DS_Store")
+    assert is_ignored_segment(".hidden")
+    assert is_ignored_segment("Projects") == false
+    assert is_ignored_segment(".") == false
+}
+
+test "should_skip_path skips ignored directories but keeps markdown" {
+    assert should_skip_path(".obsidian/app.json")?
+    assert should_skip_path("Notes/.git/config")?
+    assert should_skip_path("Projects/node_modules/readme.md")? == false
+    assert should_skip_path("Projects/Note.md")? == false
+}
+
+test "normalize_key handles Windows separators and relative prefixes" {
+    assert normalize_key("Projects\\Notes\\Idea.MD")? == "Projects/Notes/Idea"
+    assert normalize_key("./Projects//Notes///Idea.md")? == "Projects/Notes/Idea"
+    assert normalize_key("/Projects/Notes/")? == "Projects/Notes"
+    assert normalize_key("a/b/c")? == "a/b/c"
+    assert normalize_key("a.md.md")? == "a.md"
+    assert normalize_key("")? == ""
+    assert normalize_key(".")? == ""
+}
+
+test "note_title uses filename without extension" {
+    assert note_title("Projects/Notes/Idea.md")? == "Idea"
+    assert note_title("C:\\Vault\\Daily\\2026-12-26.MD")? == "2026-12-26"
+    assert note_title("Standalone")? == "Standalone"
+}
+
+test "parent_key splits vault-relative path" {
+    assert parent_key("Projects/Notes/Idea") == .Some("Projects/Notes")
+    assert parent_key("Idea") == .None
+    assert parent_key("Projects/Notes/Idea") == .Some("Projects/Notes")
+}
+
+test "resolve_short_path prefers exact match" {
+    let keys = ["Notes/Idea", "Projects/Idea"]
+    assert resolve_short_path("Idea.md", keys)? == .Some("Notes/Idea")
+    assert resolve_short_path("Projects/Idea", keys)? == .Some("Projects/Idea")
+}
+
+test "resolve_short_path uses shortest suffix on a path boundary" {
+    let keys = ["Archive/2025/Meeting", "Work/Meeting", "Other/Meeting"]
+    assert resolve_short_path("Meeting", keys)? == .Some("Work/Meeting")
+    assert resolve_short_path("2025/Meeting", keys)? == .Some("Archive/2025/Meeting")
+}
+
+test "resolve_short_path rejects non-boundary suffix matches" {
+    let keys = ["Projects/Idea"]
+    assert resolve_short_path("jects/Idea", keys)? == .None
+    assert resolve_short_path("dea", keys)? == .None
+    assert resolve_short_path("", keys)? == .None
+}
+
+test "resolve_short_path breaks ties deterministically" {
+    let keys = ["Z/Note", "A/Note"]
+    assert resolve_short_path("Note", keys)? == .Some("A/Note")
+}
+
+test "derived_title prefers non-empty frontmatter title" {
+    assert derived_title(.Some("My Title"), "Notes/File.md")? == "My Title"
+    assert derived_title(.Some("   "), "Notes/File.md")? == "File"
+    assert derived_title(.None, "Notes/File.md")? == "File"
+}
+
+test "normalize_key is idempotent on arbitrary short strings" (seed: u64, mut t: std.Tape) {
+    let s = t.utf8(12)
+    let once = normalize_key(s)?
+    assert normalize_key(once)? == once
+}
+
+test "normalize_key never produces leading or trailing slashes" (seed: u64, mut t: std.Tape) {
+    let s = t.utf8(12)
+    let k = normalize_key(s)?
+    assert !k.starts_with("/")
+    assert !k.ends_with("/")
+    assert !k.contains("//")
+}
