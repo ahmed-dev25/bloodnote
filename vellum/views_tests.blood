@@ -1,0 +1,71 @@
+namespace vellum
+
+fn view_docs() -> Vec<NoteDoc> {
+    [
+        NoteDoc { key: "Inbox", text: "- [ ] call dentist 📅 2026-12-25\n- [x] done thing\n" },
+        NoteDoc { key: "Projects/Kickoff", text: "---\ntitle: Kickoff Plan\n---\nSee [[Inbox]] and [[Reading|books]]\n- [ ] send agenda 📅 2026-12-30\n" },
+        NoteDoc { key: "Reading", text: "Book list with [[Inbox]]\n" },
+    ]
+}
+
+test "summaries use frontmatter titles and filename fallback" {
+    let docs = view_docs()
+    let s = summaries_from_docs(docs.view_of())?
+    assert s.len() == 3u64
+    assert s[0u64].key == "Inbox"
+    assert s[1u64].title == "Kickoff Plan"
+    assert s[2u64].title == "Reading"
+}
+
+test "search_docs matches body, title and tags and empty query lists all" {
+    let docs = view_docs()
+    assert search_docs(docs.view_of(), "")?.len() == 3u64
+    let hits = search_docs(docs.view_of(), "agenda")?
+    assert hits.len() == 1u64 && hits[0u64].key == "Projects/Kickoff"
+    let bytitle = search_docs(docs.view_of(), "kickoff")?
+    assert bytitle.len() >= 1u64
+    assert search_docs(docs.view_of(), "zzz")?.len() == 0u64
+}
+
+test "backlink_sources deduplicates sources and keeps order" {
+    let docs = view_docs()
+    let idx = LinkIndex.build(docs.view_of())?
+    let sources = backlink_sources(idx, "Inbox")
+    assert sources.len() == 2u64
+    assert sources[0u64] == "Projects/Kickoff" && sources[1u64] == "Reading"
+}
+
+test "task views split open, today and Inbox" {
+    let docs = view_docs()
+    let open = all_open_tasks(docs.view_of())
+    assert open.len() == 2u64
+    let today = today_tasks(docs.view_of(), "2026-12-26")
+    assert today.len() == 1u64 && today[0u64].text == "call dentist 📅 2026-12-25"
+    let inbox = inbox_tasks(docs.view_of())
+    assert inbox.len() == 1u64 && inbox[0u64].key == "Inbox"
+    let empty = today_tasks(docs.view_of(), "2026-12-01")
+    assert empty.len() == 0u64
+}
+
+test "capture_line trims and formats markdown task" {
+    assert capture_line("  buy milk  ") == "- buy milk\n"
+    assert capture_line("") == "- \n"
+}
+
+@tag("native") test "vault fs views: summaries search backlinks tasks capture" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v/Projects")?
+        write_note("v", "Inbox", "- [ ] call dentist 📅 2026-12-25\n")?
+        write_note("v", "Projects/Kickoff", "---\ntitle: Kickoff Plan\n---\nSee [[Inbox]]\n- [ ] send agenda 📅 2026-12-30\n")?
+        write_note("v", "Reading", "Books linking [[Inbox]]\n")?
+        let sums = vault_summaries("v")?
+        assert sums.len() == 3u64
+        assert vault_search("v", "agenda")?.len() == 1u64
+        let backs = vault_backlinks("v", "Inbox")?
+        assert backs.len() == 2u64
+        let due = vault_tasks("v", "2026-12-26")?
+        assert due.len() == 1u64 && due[0u64].text == "call dentist 📅 2026-12-25"
+        append_capture("v", "remember the milk")?
+        assert read_note("v", "Inbox")?.contains("- remember the milk\n")
+    }
+}

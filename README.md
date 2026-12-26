@@ -4,7 +4,7 @@
 
 Open any folder of Markdown files — or create a new vault anywhere — and get a clean, live-preview notes workspace with `[[wikilinks]]`, backlinks, instant search, daily notes and tasks. No Electron, no Chromium, no WebView2, no account, no cloud, no subscription.
 
-> **Status: M0–M2 complete, M3 UI shell building.** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone and test status. 72/72 tests pass natively in Docker.
+> **Status: M0–M2 complete, M3 UI shell building.** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone and test status. 83/83 tests pass natively in Docker.
 
 ---
 

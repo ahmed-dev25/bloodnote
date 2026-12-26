@@ -10,8 +10,8 @@ Last updated: 2026-12-26
 | **M1** Vault core + file CRUD | ✅ pure core done | `vault_state.blood` (in-memory semantics) + `vault_fs.blood` (scan, atomic write, rename with link rewrite, delete, index, daily key). 5 native FS tests passing in Docker. |
 | **M2** Search / links / tasks | ✅ done | `blood-wikilink` integration, backlinks, rename-safe rewriting, Obsidian Tasks dates, `sql` + `sql.sqlite` FTS5 index (`index_store.blood`), query parser / fuzzy / snippets. 6 native FTS tests + property tests. |
 | **M3** UI shell | 🟡 shell done, sample data only | `app.blood`: `AppState`/`Msg`, title bar, sidebar, editor placeholder, backlinks pane, status bar, dark/light, keyboard shortcuts, headless draw tests (Windows build 1.31 MB). Real vault data + editor not wired yet. |
-| **M4** Live-preview editor | ⬜ not started | Needs `v.editor` + `SharedDocument`, `pkg/md` rendering, `[[` autocomplete, autosave wiring |
-| **M5** Daily notes / tasks views | 🟡 pure logic done | Parsing + views helpers exist; UI views and quick capture not wired |
+| **M4** Live-preview editor | 🟡 data layer done | `views.blood`: vault summaries (frontmatter titles), search docs, distinct backlinks, task views (Inbox/Today/All), quick-capture line + Inbox append, FS wrappers. Editor document binding + `[[` autocomplete still to wire. | Needs `v.editor` + `SharedDocument`, `pkg/md` rendering, `[[` autocomplete, autosave wiring |
+| **M5** Daily notes / tasks views | 🟡 logic done | Daily key/CLI, task views (`inbox_tasks`, `today_tasks`, `all_open_tasks`), `capture_line` + `append_capture` tested. UI views not wired. |
 | **M6** Headless CLI + sealed MCP | ✅ done | `vellum.com` (6.3 MB): `files`, `search`, `read`, `append`, `backlinks`, `tasks`, `daily`, `index`, `mcp`. `vellum mcp <vault>`: initialize, tools/list, vault_list, search, get, append, add_task, backlinks. `check_seal.ps1` passes on the built binary (no `.Net`, no network symbols). 6 native tests. |
 | **M7** NSIS packaging + benchmarks | ⬜ not started | Needs code-signing cert (see `DISTRIBUTION.md`), NSIS script, benchmark harness |
 | **M8** v1 release | ⬜ not started | GitHub Release, community posts |
@@ -23,7 +23,7 @@ pwsh -File scripts/test-docker.ps1        # full native suite (Linux container):
 blood test --engine vm --skip-tag native  # pure logic on Windows VM (no native exe launch)
 ```
 
-- Latest run: **77 / 77 passed** natively in Docker (`blood check` clean); 59 pure VM tests on Windows.
+- Latest run: **83 / 83 passed** natively in Docker (`blood check` clean); 59 pure VM tests on Windows.
 - Native tests cover: filesystem vault ops, SQLite FTS5 index store, headless UI frame rendering (dark, light, split, palette), CLI dispatch, MCP JSON-RPC tools.
 - Pure tests cover: path normalisation, Obsidian short-path resolution, frontmatter, tasks (incl. `📅`/`✅` dates + toggle inversion), wikilink index/backlinks/rename rewriting, vault state machine, search query/tag/phrase/fuzzy/snippets, `pkg/verify` shrinking properties.
 
