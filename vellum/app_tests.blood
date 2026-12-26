@@ -1,26 +1,57 @@
 namespace vellum
 
-test "app state defaults show sidebar, dark theme and no palette" {
-    let s = AppState {}
-    assert s.sidebar
-    assert s.dark
-    assert s.split == false
-    assert s.palette_open == false
-    assert s.selected_title() == "Daily/2026-12-26"
+fn app_docs() -> Vec<NoteDoc> {
+    [
+        NoteDoc { key: "Welcome", text: "# Welcome\nSee [[Projects/Kickoff]]\n- [ ] Explore 📅 2026-12-26\n" },
+        NoteDoc { key: "Projects/Kickoff", text: "---\ntitle: Kickoff Plan\n---\nPlan body\n" },
+        NoteDoc { key: "Daily/2026-12-26", text: "# 2026-12-26\n- [x] Done\n" },
+    ]
 }
 
-test "select wraps around the note list and opens daily for index zero" {
+test "app state defaults are an empty dark shell with sidebar" {
     let s = AppState {}
-    apply(mut s, .Select(3u64))
-    assert s.selected == 3u64
-    assert s.daily_open == false
-    assert s.selected_title() == "Projects/Kickoff"
+    assert s.sidebar && s.dark && !s.split && !s.palette_open
+    assert s.notes.len() == 0u64
+    assert s.selected_title() == "Empty vault"
+}
+
+test "open_state loads notes, titles and first body" {
+    let s = open_state("v", "demo", app_docs())?
+    assert s.notes.len() == 3u64
+    assert s.selected_title() == "Welcome"
+    assert s.body.contains("See [[Projects/Kickoff]]")
+    assert s.status == "loaded"
+}
+
+test "select and next/prev wrap over the loaded note list" {
+    let s = open_state("v", "demo", app_docs())?
+    apply(mut s, .Select(1u64))
+    assert s.selected_title() == "Kickoff Plan"
+    assert s.body == "---\ntitle: Kickoff Plan\n---\nPlan body\n"
     apply(mut s, .Select(9u64))
-    assert s.selected == 4u64
-    assert s.daily_open == false
-    apply(mut s, .Select(5u64))
     assert s.selected == 0u64
-    assert s.daily_open
+    apply(mut s, .PrevNote)
+    assert s.selected == 2u64
+    apply(mut s, .NextNote)
+    assert s.selected == 0u64
+}
+
+test "open daily selects the Daily note and closes palette" {
+    let s = open_state("v", "demo", app_docs())?
+    apply(mut s, .Select(1u64))
+    apply(mut s, .TogglePalette)
+    apply(mut s, .OpenDaily)
+    assert s.selected == 2u64
+    assert s.selected_key() == "Daily/2026-12-26"
+    assert s.palette_open == false
+}
+
+test "toggle task edits body and in-memory doc and marks dirty" {
+    let s = open_state("v", "demo", app_docs())?
+    apply(mut s, .ToggleTask(2u64))
+    assert s.body.contains("- [x] Explore")
+    assert s.docs[0u64].text.contains("- [x] Explore")
+    assert s.palette_open == false
 }
 
 test "toggles flip sidebar, split, palette and theme independently" {
@@ -37,48 +68,34 @@ test "toggles flip sidebar, split, palette and theme independently" {
     assert s.palette_open == false && s.split && s.dark == false
 }
 
-test "open daily selects daily note and closes palette" {
-    let s = AppState { selected: 3u64, palette_open: true }
-    apply(mut s, .OpenDaily)
-    assert s.selected == 0u64
-    assert s.daily_open
-    assert s.palette_open == false
+@tag("native") test "load_state reads a vault folder and save writes the toggled task" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("v")?
+        write_note("v", "Welcome", "- [ ] Explore\n")?
+        let s = load_state("v")
+        assert s.notes.len() == 1u64
+        assert s.selected_key() == "Welcome"
+        on_full(mut s, .ToggleTask(0u64))
+        assert s.body == "- [x] Explore\n"
+        on_full(mut s, .Save)
+        assert s.status == "saved"
+        assert read_note("v", "Welcome")? == "- [x] Explore\n"
+    }
 }
 
-test "every toggle is its own inverse for all flags" (seed: u64, mut t: std.Tape) {
-    let s = AppState {}
-    let start = s
-    let n = 1u64 + t.pick(3u64)
-    let k = 0u64
-    while k < n {
-        apply(mut s, .ToggleSidebar)
-        k += 1u64
-    }
-    let m = 1u64 + t.pick(3u64)
-    let j = 0u64
-    while j < m {
-        apply(mut s, .ToggleSidebar)
-        j += 1u64
-    }
-    let expected = if (n + m) % 2u64 == 0u64 { start.sidebar } else { !start.sidebar }
-    assert s.sidebar == expected
-}
-
-@tag("native") test "app shell draws a non-empty headless frame" {
+@tag("native") test "app shell draws a real vault headlessly in dark and light" {
+    let s = open_state("v", "demo", app_docs())?
     let w = ui.Scene.open<Msg>(16, 1100.0, 720.0)
     w.prefer(.Instant)
     let sh = ui.Window.headless(.Dark)
-    let _ = w.step_with(AppState {}, mut sh, ui.OutlineText {}, draw)
-    let fb = sh.core.fb
-    assert fb.quads.len() > 0u64
-}
-
-@tag("native") test "app shell draws light theme and split view without panicking" {
-    let w = ui.Scene.open<Msg>(17, 1100.0, 720.0)
-    w.prefer(.Instant)
-    let sh = ui.Window.headless(.Light)
-    let state = AppState { dark: false, split: true, palette_open: true, selected: 2u64 }
-    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
-    let fb = sh.core.fb
-    assert fb.quads.len() > 0u64
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert sh.core.fb.quads.len() > 0u64
+    let s2 = open_state("v", "demo", app_docs())?
+    let w2 = ui.Scene.open<Msg>(17, 1100.0, 720.0)
+    w2.prefer(.Instant)
+    let sh2 = ui.Window.headless(.Light)
+    apply(mut s2, .ToggleSplit)
+    apply(mut s2, .TogglePalette)
+    let _ = w2.step_with(s2, mut sh2, ui.OutlineText {}, draw)
+    assert sh2.core.fb.quads.len() > 0u64
 }

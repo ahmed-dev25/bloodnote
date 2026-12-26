@@ -1,16 +1,9 @@
 namespace vellum
 
-// M3 UI shell. State is Copy-only so ui.app.run can own it directly; real vault
-// data is wired through SharedDocument / runtime state in M4. All behaviour that
-// does not need a GPU is pure and unit-tested in app_tests.blood.
-
-pub const SAMPLE_TITLES: [str; 5] = [
-    "Daily/2026-12-26",
-    "Inbox",
-    "Projects/Ideas",
-    "Projects/Kickoff",
-    "Reading list",
-]
+// M4-b: real vault binding. AppState holds the loaded vault (notes, docs, open body).
+// Load occurs in main before ui.app.run; draw renders real data; on applies messages
+// using the pure helpers from views.blood / editor.blood. Saving uses std.sys.Fs
+// lexically provided by main.
 
 @derive(Copy, Eq)
 pub enum Msg {
@@ -21,42 +14,138 @@ pub enum Msg {
     ClosePalette,
     ToggleTheme,
     OpenDaily,
+    ToggleTask(u64),
+    Save,
+    NextNote,
+    PrevNote,
 }
 
-@derive(Copy, Eq)
 pub struct AppState {
-    pub selected: u64 = 0,
-    pub sidebar: bool = true,
-    pub split: bool = false,
-    pub palette_open: bool = false,
+    pub vault_root: str = ""
+    pub vault_name: str = ""
+    pub notes: Vec<NoteSummary> = []
+    pub docs: Vec<NoteDoc> = []
+    pub body: str = ""
+    pub dirty: bool = false
+    pub status: str = "loaded"
+    pub selected: u64 = 0
+    pub sidebar: bool = true
+    pub split: bool = false
+    pub palette_open: bool = false
     pub dark: bool = true,
-    pub daily_open: bool = false,
 }
 
-pub fn note_count() -> u64 {
-    5u64
+pub fn AppState.note_count(s: AppState) -> u64 {
+    s.notes.len()
+}
+
+pub fn AppState.selected_key(s: AppState) -> str {
+    if s.notes.is_empty() { return "".clone() }
+    s.notes[s.selected % s.notes.len()].key.clone()
 }
 
 pub fn AppState.selected_title(s: AppState) -> str {
-    SAMPLE_TITLES[s.selected % note_count()]
+    if s.notes.is_empty() { return "Empty vault".clone() }
+    s.notes[s.selected % s.notes.len()].title.clone()
+}
+
+pub fn AppState.load_body(mut s: AppState, i: u64) {
+    if s.notes.is_empty() {
+        s.body = "".clone()
+        return
+    }
+    s.selected = i % s.notes.len()
+    let key = s.selected_key()
+    let k = 0u64
+    while k < s.docs.len() {
+        if s.docs[k].key == key {
+            s.body = s.docs[k].text.clone()
+            return
+        }
+        k += 1u64
+    }
+    s.body = "".clone()
+}
+
+pub fn open_state(root: str, vault_name: str, docs: Vec<NoteDoc>) -> AppState fails { std.Malformed } {
+    let s = AppState { vault_root: root.clone(), vault_name: vault_name.clone(), docs: docs.clone(), notes: summaries_from_docs(docs.view_of())?, status: "loaded".clone() }
+    s.load_body(0u64)
+    s
 }
 
 pub fn apply(mut s: AppState, move msg: Msg) {
     match move msg {
         .Select(i) => {
-            s.selected = i % note_count()
-            s.daily_open = s.selected == 0u64
+            s.load_body(i)
+            s.dirty = false
+            s.status = "loaded".clone()
+        }
+        .NextNote => {
+            if !s.notes.is_empty() {
+                s.load_body(s.selected + 1u64)
+                s.dirty = false
+            }
+        }
+        .PrevNote => {
+            if !s.notes.is_empty() {
+                let n = s.notes.len()
+                s.load_body((s.selected + n - 1u64) % n)
+                s.dirty = false
+            }
+        }
+        .OpenDaily => {
+            let d = 0u64
+            while d < s.notes.len() {
+                if s.notes[d].key.starts_with("Daily/") {
+                    s.load_body(d)
+                    s.palette_open = false
+                    s.dirty = false
+                    return
+                }
+                d += 1u64
+            }
+            s.palette_open = false
+            s.status = "no Daily/ note in this vault".clone()
+        }
+        .ToggleTask(line) => {
+            match toggle_task_on_line(s.body, line) {
+                .Some(next) => {
+                    let key = s.selected_key()
+                    let k = 0u64
+                    while k < s.docs.len() {
+                        if s.docs[k].key == key {
+                            s.docs[k].text = next.clone()
+                        }
+                        k += 1u64
+                    }
+                    s.body = next
+                    s.dirty = true
+                    s.status = "modified".clone()
+                }
+                .None => {}
+            }
+        }
+        .Save => {
+            let key = s.selected_key()
+            if key.is_empty() {
+                s.status = "nothing to save".clone()
+                return
+            }
+            let k = 0u64
+            while k < s.docs.len() {
+                if s.docs[k].key == key {
+                    s.docs[k].text = s.body.clone()
+                }
+                k += 1u64
+            }
+            s.dirty = false
+            s.status = "saved".clone()
         }
         .ToggleSidebar => s.sidebar = !s.sidebar
         .ToggleSplit => s.split = !s.split
         .TogglePalette => s.palette_open = !s.palette_open
         .ClosePalette => s.palette_open = false
         .ToggleTheme => s.dark = !s.dark
-        .OpenDaily => {
-            s.selected = 0u64
-            s.daily_open = true
-            s.palette_open = false
-        }
     }
 }
 
@@ -68,68 +157,116 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
     let heading = v.style(ui.Style { color: .Some(t.text) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let count = s.notes.len()
 
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
-        // Title / command bar
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
             v.text("brand", "Vellum", heading)
-            v.text("vault", "Vellum  ·  local vault", muted)
+            v.text("vault", if s.vault_name.is_empty() { "no vault".clone() } else { s.vault_name.clone() }, muted)
             v.button("palette", "Command palette (Ctrl+P)", .TogglePalette)
             v.button("theme", if s.dark { "Light theme" } else { "Dark theme" }, .ToggleTheme)
         }
 
-        // Keyboard shortcuts
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, .TogglePalette)
         v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { ctrl: true }, .ToggleSidebar)
         v.key(ui.KeyIn.Char { ch: 92u32 }, ui.Mods { ctrl: true }, .ToggleSplit)
         v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .OpenDaily)
+        v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .Save)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .ClosePalette)
 
         v.row("body", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
-            // Sidebar tree
             if s.sidebar {
-                v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 240.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
-                    v.text("side_label", "VAULT", muted)
+                v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 250.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+                    v.text("side_label", "VAULT — ${std.text.show(count)} NOTES", muted)
                     let i = 0u64
-                    while i < note_count() {
-                        v.button("note_${i}", SAMPLE_TITLES[i], .Select(i))
+                    while i < count {
+                        v.button("note_${i}", s.notes[i].title, .Select(i))
                         i += 1u64
                     }
                 }
             }
 
-            // Editor placeholder with live-preview sample
             v.col("pane", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: pane }) { mut v =>
                 v.text("note_title", s.selected_title(), heading)
-                v.text("note_path", s.selected_title(), muted)
-                v.text("p1", "A clean paragraph with a [[wikilink]] and a - [ ] task.", ui.StyleId.none())
+                v.text("note_key", s.selected_key(), muted)
+                let lines = s.body.lines()
+                let i = 0u64
+                let shown = 0u64
+                while i < lines.len() && shown < 22u64 {
+                    let line = lines[i].trim()
+                    if !line.is_empty() {
+                        v.text("line_${shown}", line, ui.StyleId.none())
+                        shown += 1u64
+                    }
+                    i += 1u64
+                }
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button("save", "Save (Ctrl+S)", .Save)
                     v.button("split", "Toggle backlinks (Ctrl+\\)", .ToggleSplit)
-                    v.button("daily", "Today's daily note (Ctrl+D)", .OpenDaily)
+                    v.button("daily", "Daily note (Ctrl+D)", .OpenDaily)
+                    v.button("next", "Next note", .NextNote)
                 }
                 if s.palette_open {
-                    v.text("palette_hint", "Command palette: type a note name, Enter to open, Esc to close", muted)
+                    v.text("palette_hint", "Command palette: use the sidebar, Ctrl+S to save, Esc to close", muted)
                     v.button("palette_close", "Close palette", .ClosePalette)
                 }
             }
 
-            // Backlinks pane
             if s.split {
                 v.col("backlinks", ui.Box { w: ui.Sizing.Fixed { pt: 230.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
                     v.text("back_label", "BACKLINKS", muted)
-                    v.text("back_empty", "No incoming links yet", ui.StyleId.none())
+                    let idx = LinkIndex.build(s.docs.view_of()) ?? LinkIndex { edges: [], unresolved: 0u64 }
+                    let sources = backlink_sources(idx, s.selected_key())
+                    if sources.is_empty() {
+                        v.text("back_empty", "No incoming links", ui.StyleId.none())
+                    } else {
+                        let i = 0u64
+                        while i < sources.len() {
+                            v.text("back_${i}", sources[i].clone(), heading)
+                            i += 1u64
+                        }
+                    }
                 }
             }
         }
 
-        // Status bar
         v.row("status", ui.Box { gap: 10.0, style: bar }) { mut v =>
-            v.text("status_count", "5 notes (sample shell)", muted)
-            v.text("status_saved", "Vellum 0.1.0  ·  phase M3  ·  Ctrl+P palette  ·  Ctrl+B sidebar", muted)
+            let dirty_mark = if s.dirty { "  ·  unsaved" } else { "" }
+            v.text("status_count", "${std.text.show(count)} notes  ·  ${s.status}${dirty_mark}", muted)
+            v.text("status_hint", "Ctrl+S save  ·  Ctrl+D daily  ·  Ctrl+B sidebar  ·  Ctrl+\\ backlinks", muted)
         }
     }
 }
 
-pub fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+pub fn save_to_disk(mut s: AppState) needs { std.sys.Fs } {
+    let key = s.selected_key()
+    if key.is_empty() { return }
+    let ok = try { write_note(s.vault_root.clone(), key.clone(), s.body.clone())?; true } catch { e => false }
+    if ok {
+        s.dirty = false
+        s.status = "saved".clone()
+    } else {
+        s.status = "save failed".clone()
+    }
+}
+
+pub fn on_full(mut s: AppState, move msg: Msg) needs { std.sys.Fs } {
+    let is_save = msg == .Save
     apply(mut s, move msg)
+    if is_save { save_to_disk(mut s) }
+}
+
+pub fn load_state(vault_root: str) -> AppState needs { std.sys.Fs } {
+    let docs = try { load_docs(vault_root.clone())? } catch { e => [] }
+    let s = try { open_state(vault_root.clone(), note_title(vault_root.clone()) ?? vault_root.clone(), docs)? } catch { e => AppState { vault_root: vault_root.clone() } }
+    s
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault".clone() }
+        let state = load_state(root)
+        ui.app.run("Vellum", 1100.0, 720.0, state, draw, |mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>| { on_full(mut s, move msg) })
+    }
 }
