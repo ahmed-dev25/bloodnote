@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  BLOOD_VERSION: "0.0.23"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version "$env:BLOOD_VERSION" -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Check, test, lint, build and seal
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build.ps1
+
+      - name: Package (binaries + SHA256SUMS, installer when NSIS is present)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package.ps1 -SkipBuild -Version "0.1.0"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vellum-windows
+          path: |
+            dist/vellum.exe
+            dist/vellum.com
+            dist/SHA256SUMS.txt
+            dist/Vellum-*-setup.exe
+          if-no-files-found: error
+
+  linux-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Native test suite in Linux container
+        run: |
+          set -euo pipefail
+          docker build -f scripts/Dockerfile.test -t vellum-test .
+          mkdir -p "$RUNNER_TEMP/bloodlinux"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
+          tar -xzf /tmp/blood.tar.gz -C "$RUNNER_TEMP/bloodlinux"
+          if [ ! -x "$RUNNER_TEMP/bloodlinux/blood" ]; then
+            inner=$(find "$RUNNER_TEMP/bloodlinux" -maxdepth 2 -name blood -type f | head -n1)
+            mv "$(dirname "$inner")"/* "$RUNNER_TEMP/bloodlinux/"
+          fi
+          docker run --rm \
+            -v "$RUNNER_TEMP/bloodlinux:/opt/blood:ro" \
+            -v "$PWD:/work" \
+            -w /work \
+            vellum-test sh /work/scripts/test-linux.sh

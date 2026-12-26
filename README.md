@@ -4,7 +4,7 @@
 
 Open any folder of Markdown files — or create a new vault anywhere — and get a clean, live-preview notes workspace with `[[wikilinks]]`, backlinks, instant search, daily notes and tasks. No Electron, no Chromium, no WebView2, no account, no cloud, no subscription.
 
-> **Status: M0–M2 complete, M3 UI shell building.** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone and test status. 83/83 tests pass natively in Docker.
+> **Status: M0–M6 complete; M4 GUI bound to real vaults with a `ui.SharedDocument` editor core, in-app folder browser and autosave; M7 packaging + benchmark harness in the repo (NSIS installer script, CI/release workflows, free SignPath signing wired for when the repo is public).** See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone, test status and the honest list of remaining gaps. 105/105 tests pass natively on Windows and in Docker.
 
 ---
 
@@ -48,6 +48,13 @@ vellum/
     ├── REFERENCES.md                verified sources and APIs
     ├── DISTRIBUTION.md              Windows trust: code signing, Smart App Control, release channel
     └── OPEN_SOURCE.md               public vs ignored files, pre-push checklist
+├── vellum/                          Blood sources (package.blood, app.blood, editor_doc.blood, picker.blood, autosave.blood, …)
+├── packaging/vellum.nsi             per-user NSIS installer (no admin; Start Menu, PATH, folder context menu)
+├── scripts/                         build.ps1, test-docker.ps1, check_seal.ps1, package.ps1, bench.ps1
+├── bench/                           benchmark harness docs + raw JSON results (fixtures are gitignored)
+├── examples/demo-vault/             7-note Obsidian-style demo vault (links, tasks, daily note)
+├── .github/workflows/               ci.yml (Windows + Linux Docker) and release.yml (tag → build → SignPath → Release)
+└── CHANGELOG.md                     release history
 ```
 
 ## Start here
@@ -69,11 +76,26 @@ vellum/
 # MCP server over stdio for coding agents (no network capability)
 .\dist\vellum.com mcp examples\demo-vault
 
-# Native GUI window (currently a shell on sample data; real vault binding is the last code milestone)
-.\dist\vellum.exe
+# Native GUI window on a real vault (default folder is examples\demo-vault)
+.\dist\vellum.exe examples\demo-vault
 ```
 
+In the GUI: sidebar lists real notes; each body line is an editable field with **Done/Reopen** buttons on task lines; `Ctrl+S` saves (atomic write), edits also autosave after a 600 ms quiet period; `Ctrl+P` opens the palette with **live search**, an **Open vault** path field, persisted recent vaults (`%LOCALAPPDATA%\Vellum\recent.txt`) and a **Browse folders…** in-app folder browser; `Ctrl+D` jumps to the `Daily/` note; `Ctrl+\` shows the real backlinks pane; `Ctrl+B` toggles the sidebar.
+
 Binaries are built by `pwsh -File scripts/build.ps1` into `dist\` (`vellum.exe`, `vellum.com`).
+
+## Build, package, benchmark
+
+```powershell
+pwsh -File scripts/build.ps1                      # check + test + lint + build GUI & CLI + seal check
+pwsh -File scripts/package.ps1                    # binaries + SHA256SUMS (+ NSIS installer when makensis is installed)
+pwsh -File scripts/bench.ps1                      # generate 10k-note + 5 MB fixtures, measure the CLI, write bench\results\*.json
+pwsh -File scripts/test-docker.ps1                # native test suite in Linux Docker
+```
+
+- The NSIS installer needs [NSIS 3](https://nsis.sourceforge.io/) (`makensis.exe`, e.g. `winget install NSIS.NSIS`). Without it `package.ps1` still builds signed/unsigned binaries and checksums and reports the installer as skipped (`-RequireInstaller` makes that fatal, as the release workflow does).
+- Signing is free via **SignPath Foundation** for open source; the `Release` workflow submits the binaries and the installer to SignPath when the repository contains `SIGNPATH_API_TOKEN` and the `SIGNPATH_*` variables, otherwise it publishes an **unsigned development build** pre-release. No paid certificate is required.
+- Measured numbers and methodology live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md); raw JSON in `bench/results/`.
 
 ## Testing
 

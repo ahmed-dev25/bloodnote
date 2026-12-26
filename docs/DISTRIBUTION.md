@@ -54,3 +54,14 @@ Therefore **no public release goes out unsigned** once signing is set up. Until 
 - `scripts/check_seal.ps1` — proves the CLI/MCP binary has no `.Net` capability or network symbols.
 - `docs/IMPLEMENTATION_PLAN.md` M7 — packaging and signing tasks.
 - `docs/RISKS.md` — build-machine risk entry.
+
+## Packaging as built (M7)
+
+| Piece | File | What it does |
+|---|---|---|
+| Installer script | `packaging/vellum.nsi` | NSIS 3 (Unicode, `RequestExecutionLevel user`): installs `vellum.exe` + `vellum.com` to `%LOCALAPPDATA%\Programs\Vellum`, writes an uninstaller registered under `HKCU\...\Uninstall\Vellum`, Start Menu shortcuts, appends the folder to per-user `PATH` once (`HKCU\Environment`, `WM_SETTINGCHANGE` broadcast), adds "Open folder with Vellum" to `HKCU\Software\Classes\Directory[\Background]\shell\Vellum`, and removes all of it on uninstall. |
+| Package script | `scripts/package.ps1` | Runs `scripts/build.ps1`, optionally signs `vellum.exe`/`vellum.com` with `signtool` (`-CertThumbprint`), runs `makensis`, optionally signs the installer, writes `dist\SHA256SUMS.txt`. Without `makensis` it still writes checksums and reports the installer as skipped; `-RequireInstaller` makes that fatal. |
+| CI | `.github/workflows/ci.yml` | Windows runner: Blood 0.0.23 install, `blood check`/`test`/`lint`, build both binaries, seal check, package, upload artifacts. Ubuntu runner: Linux Docker native suite. |
+| Release | `.github/workflows/release.yml` | On `v*` tags: build + seal check; if `secrets.SIGNPATH_API_TOKEN` and the `SIGNPATH_*` variables are configured, submit inner binaries to SignPath Foundation, verify with `signtool verify /pa /v`, build the installer, submit the installer to SignPath, verify; write `SHA256SUMS.txt`; `gh release create` (marked pre-release when unsigned). |
+
+**State on the dev laptop (2026-12-26):** NSIS 3 was installed via `winget install NSIS.NSIS`; `scripts/package.ps1` built `dist\Vellum-0.1.0-setup.exe` (2,723,758 bytes) and `dist\SHA256SUMS.txt`. Silent install (`/S /D=<temp>`) created `vellum.exe`, `vellum.com` and `uninstall.exe`, the HKCU Uninstall key, the Start Menu folder, the folder context-menu keys and the PATH entry (the installed CLI listed the 7 demo notes); silent uninstall removed the folder and all registry keys and restored HKCU `Path` exactly. Not yet tested: a clean Windows user profile, and the CI-built artifact. Signing is not active until the repository is public and the SignPath Foundation application is approved.

@@ -1,0 +1,92 @@
+{
+  "date": "2026-12-26",
+  "kind": "vellum-cli-process-benchmark",
+  "vellum_version": "0.1.0",
+  "commit": "837a38e",
+  "blood": "0.0.23",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+    "logical_processors": 8,
+    "ram_gb": 15.8,
+    "os": "Microsoft Windows 11 Pro 10.0.26300"
+  },
+  "fixtures": {
+    "vault_notes": 10000,
+    "vault_bytes": 3438340.0,
+    "long_note_lines": 60000,
+    "long_note_bytes": 6771067
+  },
+  "methodology": "Each sample is a fresh dist\\vellum.com process invocation (includes OS process start, stdout pipe, vault scan/index). Median of 3 runs after one warm-up run not counted. Only Vellum is measured here; comparators (Obsidian, solomd, Lokus) are measured manually with the same fixtures - see docs/BENCHMARKS.md.",
+  "results": [
+    {
+      "name": "files (10k vault scan)",
+      "command": "files vault-10k",
+      "runs_ms": [
+        533.8,
+        515.66,
+        548.25
+      ],
+      "median_ms": 533.8
+    },
+    {
+      "name": "read one note",
+      "command": "read vault-10k Note-04242",
+      "runs_ms": [
+        36.1,
+        28.85,
+        29.36
+      ],
+      "median_ms": 29.36
+    },
+    {
+      "name": "backlinks (full link index)",
+      "command": "backlinks vault-10k Note-04242",
+      "runs_ms": [
+        28502.1,
+        25877.14,
+        39971.48
+      ],
+      "median_ms": 28502.1
+    },
+    {
+      "name": "tasks (all open tasks)",
+      "command": "tasks vault-10k",
+      "runs_ms": [
+        2646.3,
+        2543.91,
+        2763.47
+      ],
+      "median_ms": 2646.3
+    },
+    {
+      "name": "search (FTS5 over 10k notes)",
+      "command": "search vault-10k project 4242",
+      "runs_ms": [
+        155424.57,
+        81418.99,
+        80321.4
+      ],
+      "median_ms": 81418.99
+    },
+    {
+      "name": "read 5 MB / 60k-line note",
+      "command": "read long-note Long",
+      "runs_ms": [
+        232.94,
+        226.53,
+        218.53
+      ],
+      "median_ms": 226.53
+    },
+    {
+      "name": "search 5 MB / 60k-line note",
+      "command": "search long-note needle-59950",
+      "runs_ms": [
+        377.35,
+        408.09,
+        409.78
+      ],
+      "median_ms": 408.09
+    }
+  ]
+}

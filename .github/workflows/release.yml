@@ -1,0 +1,193 @@
+name: Release
+
+# Tag push (v*) builds the Windows binaries + per-user NSIS installer.
+#
+# Signing (free for open source): SignPath Foundation. Until the repository is
+# public and the SignPath application is approved, the job runs in "unsigned
+# dev snapshot" mode: artifacts are built, checksummed and uploaded to the
+# workflow run, and the GitHub Release is marked as a pre-release with an
+# explicit "unsigned development build" note. No release is promoted as signed
+# without the SignPath path having run (docs/DISTRIBUTION.md).
+#
+# Required repository configuration for the signed path:
+#   secrets.SIGNPATH_API_TOKEN          - SignPath API token
+#   vars.SIGNPATH_ORGANIZATION_ID       - SignPath organization id
+#   vars.SIGNPATH_PROJECT_SLUG          - SignPath project slug
+#   vars.SIGNPATH_SIGNING_POLICY_SLUG   - SignPath signing policy slug
+#   vars.SIGNPATH_INSTALLER_POLICY_SLUG - (optional) separate policy for the setup .exe
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (without leading v)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  BLOOD_VERSION: "0.0.23"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart("v")
+          } elseif ("${{ inputs.version }}" -ne "") {
+            $v = "${{ inputs.version }}"
+          } else {
+            $v = "0.1.0"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Signing configured?
+        id: sign_cfg
+        shell: pwsh
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $on = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_TOKEN)
+          "enabled=$($on.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version "$env:BLOOD_VERSION" -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Check, test, lint, build and seal
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build.ps1
+
+      # ---------- Signed path (SignPath Foundation) ----------
+      - name: Stage unsigned inner binaries for SignPath
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\sign-inner | Out-Null
+          Copy-Item dist\vellum.exe dist\sign-inner\vellum.exe
+          Copy-Item dist\vellum.com dist\sign-inner\vellum.com
+
+      - name: Upload inner binaries
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        id: upload_inner
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-inner-binaries
+          path: dist/sign-inner/*
+
+      - name: Sign inner binaries (SignPath)
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload_inner.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-inner
+
+      - name: Replace binaries with signed copies
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item signed-inner\vellum.exe dist\vellum.exe -Force
+          Copy-Item signed-inner\vellum.com dist\vellum.com -Force
+          if (-not (Get-Command signtool.exe -ErrorAction SilentlyContinue)) {
+            $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+              Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+            $dir = Split-Path $st.FullName
+            "$dir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          signtool verify /pa /v dist\vellum.exe
+          signtool verify /pa /v dist\vellum.com
+
+      # ---------- Package ----------
+      - name: Package (NSIS installer + SHA256SUMS, unsigned inner binaries)
+        if: steps.sign_cfg.outputs.enabled != 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package.ps1 -SkipBuild -RequireInstaller -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Package (NSIS installer over signed inner binaries)
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package.ps1 -SkipBuild -RequireInstaller -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Stage unsigned installer for SignPath
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\sign-setup | Out-Null
+          Copy-Item "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe" "dist\sign-setup\Vellum-${{ steps.ver.outputs.version }}-setup.exe"
+
+      - name: Upload installer for SignPath
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        id: upload_setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-setup
+          path: dist/sign-setup/*.exe
+
+      - name: Sign installer (SignPath)
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_INSTALLER_POLICY_SLUG || vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload_setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+
+      - name: Replace installer with signed copy and verify
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item "signed-setup\Vellum-${{ steps.ver.outputs.version }}-setup.exe" "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe" -Force
+          signtool verify /pa /v "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe"
+
+      - name: Write SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $files = @("dist\vellum.exe", "dist\vellum.com", "dist\Vellum-$v-setup.exe")
+          $lines = foreach ($f in $files) {
+            if (Test-Path $f) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $f -Leaf)" }
+          }
+          Set-Content -Path dist\SHA256SUMS.txt -Value ($lines -join "`n") -Encoding ascii
+
+      # ---------- Publish ----------
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $signed = "${{ steps.sign_cfg.outputs.enabled }}" -eq "true"
+          $notes = if ($signed) {
+            "Vellum $v - Authenticode-signed via SignPath Foundation (verify with certutil -hashfile / signtool verify /pa /v)."
+          } else {
+            "UNSIGNED DEVELOPMENT BUILD - built from ${{ github.sha }} by GitHub Actions. Not code-signed yet (SignPath Foundation application pending). Smart Screen / Smart App Control may block it; see docs/DISTRIBUTION.md."
+          }
+          $args = @("release", "create", "v$v", "dist\vellum.exe", "dist\vellum.com", "dist\SHA256SUMS.txt", "--title", "Vellum $v", "--notes", $notes)
+          if (Test-Path "dist\Vellum-$v-setup.exe") { $args += "dist\Vellum-$v-setup.exe" }
+          if (-not $signed) { $args += "--prerelease" }
+          & gh @args
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
