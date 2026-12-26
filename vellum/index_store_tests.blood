@@ -1,0 +1,84 @@
+namespace vellum
+
+fn count_hits(q: str) -> u64 needs { sql.Db } {
+    let h = search(q, 10u64) ?? []
+    h.len()
+}
+
+@tag("native") test "index store creates schema and counts notes" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        assert count_notes()? == 0i64
+        index_note("Notes/Alpha", "hello world")?
+        index_note("Notes/Beta", "second note")?
+        assert count_notes()? == 2i64
+    }
+}
+
+@tag("native") test "index store finds words case-insensitively and by prefix" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        index_note("Projects/Kickoff", "Meeting notes for the project kickoff")?
+        index_note("Recipes", "Pasta with tomato and basil")?
+        let hits = search("meeting", 10u64)?
+        assert hits.len() == 1u64 && hits[0].key == "Projects/Kickoff"
+        assert count_hits("PASTA") == 1u64
+        assert count_hits("tomat") == 1u64
+        assert count_hits("zzzmissing") == 0u64
+    }
+}
+
+@tag("native") test "index store uses frontmatter title and falls back to filename" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        index_note("Notes/Plain", "body")?
+        index_note("Notes/Fancy", "---\ntitle: Fancy Title\n---\nbody text")?
+        let hits = search("body", 10u64)?
+        assert hits.len() == 2u64
+        let a = if hits[0u64].key == "Notes/Plain" { hits[0u64].title.clone() } else { hits[1u64].title.clone() }
+        let b = if hits[0u64].key == "Notes/Plain" { hits[1u64].title.clone() } else { hits[0u64].title.clone() }
+        assert a == "Plain"
+        assert b == "Fancy Title"
+    }
+}
+
+@tag("native") test "index store supports tag and phrase filters and rebuilding" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        index_note("A", "---\ntags: [work]\n---\nthe kickoff meeting is today")?
+        index_note("B", "---\ntags: [home]\n---\nmeeting kickoff later")?
+        let tag_hits = search("tag:#work meeting", 10u64)?
+        assert tag_hits.len() == 1u64 && tag_hits[0u64].key == "A"
+        let phrase_hits = search("\"kickoff meeting\"", 10u64)?
+        assert phrase_hits.len() == 1u64 && phrase_hits[0u64].key == "A"
+        rebuild_index([NoteDoc { key: "C", text: "rebuilt content" }])?
+        assert count_notes()? == 1i64
+        assert count_hits("rebuilt") == 1u64
+    }
+}
+
+@tag("native") test "index store update replaces old body and remove clears hits" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        index_note("A", "original wording")?
+        assert count_hits("original") == 1u64
+        index_note("A", "replacement wording")?
+        assert count_hits("original") == 0u64
+        assert count_hits("replacement") == 1u64
+        assert count_notes()? == 1i64
+        remove_note("A")?
+        assert count_notes()? == 0i64
+        assert count_hits("replacement") == 0u64
+    }
+}
+
+@tag("native") test "index store search never matches FTS syntax injected by user text" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        init_schema()?
+        index_note("A", "alpha beta gamma")?
+        // Unbalanced quotes and FTS operators must not crash the query.
+        let hits = search("\" OR AND NOT NEAR *", 10u64)?
+        assert hits.len() == 0u64
+        assert count_hits("alpha -beta") == 0u64
+    }
+}

@@ -1,0 +1,134 @@
+namespace vellum
+
+// SQLite FTS5 search index (M2 disk layer) over pkg/sql + pkg/sql.sqlite.
+// Tables:
+//   notes(key TEXT PRIMARY KEY, title TEXT, body TEXT)      -- source rows for display
+//   notes_fts USING fts5(key, title, body)                  -- full-text index (manual sync; bsqlite FTS5 has no UNINDEXED option)
+// Everything here is derived data: the Markdown files remain the source of truth,
+// and a full rebuild from disk is always possible.
+
+@derive(sql.Row)
+pub struct NoteRow {
+    pub key: str,
+    pub title: str,
+    pub body: str,
+}
+
+pub struct SearchHit {
+    pub key: str,
+    pub title: str,
+    pub snippet: str,
+}
+
+pub fn init_schema() -> () needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS notes(key TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(key, title, body, tokenize='unicode61');")?
+}
+
+pub fn count_notes() -> i64 needs { sql.Db } fails { sql.Error } {
+    let rows = sql.query_as<CountRow>("SELECT count(*) AS n FROM notes", [])?
+    rows[0u64].n
+}
+
+@derive(sql.Row)
+pub struct CountRow {
+    pub n: i64,
+}
+
+// Build the FTS MATCH expression for the terms/phrase of a query.
+// Every token is quoted so user text can never inject FTS operators.
+pub fn fts_match_expr(q: Query) -> Option<str> fails { std.Malformed } {
+    let parts: Vec<str> = []
+    match q.phrase {
+        .Some(p) => {
+            let clean = ascii_lower(p)?.replace("\"", "\"\"")
+            parts.push(std.text.join(["\"", clean, "\""], ""))
+        }
+        .None => {}
+    }
+    let i = 0u64
+    while i < q.terms.len() {
+        let t = ascii_lower(q.terms[i])?.replace("\"", "\"\"")
+        parts.push(std.text.join(["\"", t, "\"*"], ""))
+        i += 1u64
+    }
+    if parts.is_empty() { return .None }
+    .Some(std.text.join(parts, " "))
+}
+
+pub fn index_note(key: str, text: str) needs { sql.Db } fails { sql.Error } {
+    let fm = Frontmatter.parse(text)
+    let title = derived_title(Frontmatter.title(fm), key) ?? key
+    let _ = sql.exec("DELETE FROM notes WHERE key = ?", [sql.text(key)])?
+    let _ = sql.exec("DELETE FROM notes_fts WHERE key = ?", [sql.text(key)])?
+    let _ = sql.exec("INSERT INTO notes(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
+    let _ = sql.exec("INSERT INTO notes_fts(key, title, body) VALUES(?, ?, ?)", [sql.text(key), sql.text(title), sql.text(text)])?
+}
+
+pub fn remove_note(key: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM notes WHERE key = ?", [sql.text(key)])?
+    let _ = sql.exec("DELETE FROM notes_fts WHERE key = ?", [sql.text(key)])?
+}
+
+pub fn clear_all() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM notes", [])?
+    let _ = sql.exec("DELETE FROM notes_fts", [])?
+}
+
+// Query rows from the FTS index (or all rows when the query is tag-only) and apply
+// the shared Query.matches filter so tag and phrase semantics match the pure tests.
+pub fn search(raw: str, limit: u64) -> Vec<SearchHit> needs { sql.Db } fails { sql.Error, std.Malformed } {
+    let q = Query.parse(raw)
+    let out: Vec<SearchHit> = []
+    if Query.is_empty(q) { return out }
+    let candidates = if limit == 0u64 { 50u64 } else { limit * 4u64 }
+    let term = match fts_match_expr(q)? {
+        .Some(m) => m,
+        .None => "".clone(),
+    }
+    let rows: Vec<NoteRow> = if term.is_empty() {
+        sql.query_as<NoteRow>("SELECT key, title, body FROM notes LIMIT ?", [sql.int(candidates.to_i64())])?
+    } else {
+        sql.query_as<NoteRow>("SELECT key, title, body FROM notes_fts WHERE notes_fts MATCH ? LIMIT ?", [sql.text(term), sql.int(candidates.to_i64())])?
+    }
+    let i = 0u64
+    while i < rows.len() {
+        let r = rows[i]
+        if Query.matches(q, r.key, r.body)? {
+            let snip = pick_snippet(r.body, q)?
+            out.push(SearchHit { key: r.key.clone(), title: r.title.clone(), snippet: snip })
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn pick_snippet(body: str, q: Query) -> str fails { std.Malformed } {
+    match q.phrase {
+        .Some(p) => match snippet(body, p, 40u64)? {
+            .Some(s) => return s,
+            .None => {}
+        },
+        .None => {}
+    }
+    let i = 0u64
+    while i < q.terms.len() {
+        match snippet(body, q.terms[i], 40u64)? {
+            .Some(s) => return s,
+            .None => {}
+        }
+        i += 1u64
+    }
+    body.trim().clone()
+}
+
+// Rebuild the whole index from note documents (e.g. after schema change or corruption).
+pub fn rebuild_index(notes: [NoteDoc]) needs { sql.Db } fails { sql.Error } {
+    init_schema()?
+    clear_all()?
+    let i = 0u64
+    while i < notes.len() {
+        index_note(notes[i].key, notes[i].text)?
+        i += 1u64
+    }
+}

@@ -1,9 +1,12 @@
-// Core logic package (M0-M2). UI/CLI packages are added in M3/M6.
+// Vellum core package. UI/CLI entry points are added in M3/M6.
 Package {
     name: "vellum"
     version: "0.1.0"
     entry: "vellum.main"
-    caps: []
+    caps: [.Fs, .Db, .Clock, .Stdio, .Env, .Scheduler]
+    deps: [
+        Dep { name: "wikilink", source: .Git { url: "https://github.com/raythurman2386/blood-wikilink.git", tag: "v0.1.0" } }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
     test_deps: [Dep { name: "verify", source: .Blood }]
-    deps: [Dep { name: "wikilink", source: .Git { url: "https://github.com/raythurman2386/blood-wikilink.git", tag: "v0.1.0" } }]
 }
