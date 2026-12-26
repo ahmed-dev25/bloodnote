@@ -196,6 +196,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     let line = lines[i].trim()
                     if !line.is_empty() {
                         v.text("line_${shown}", line, ui.StyleId.none())
+                        if line.starts_with("- [ ]") || line.starts_with("- [x]") || line.starts_with("- [X]") {
+                            let label = if line.contains("[ ]") { "Done" } else { "Reopen" }
+                            v.button("task_${i}", label, .ToggleTask(i))
+                        }
                         shown += 1u64
                     }
                     i += 1u64
