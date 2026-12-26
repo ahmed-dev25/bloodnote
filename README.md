@@ -45,6 +45,7 @@ vellum/
     ├── BENCHMARKS.md                measurement protocol + target table
     ├── RISKS.md                     risks and mitigations
     ├── REFERENCES.md                verified sources and APIs
+    ├── DISTRIBUTION.md              Windows trust: code signing, Smart App Control, release channel
     └── OPEN_SOURCE.md               public vs ignored files, pre-push checklist
 ```
 

@@ -129,10 +129,11 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 
 **Goal:** installable by a normal person; provably faster with published data.
 
-1. NSIS per-user installer (`%LOCALAPPDATA%\Programs\Vellum`, no admin), PATH entry, Start Menu shortcut, "Open folder with Vellum" context menu; optional `-Sign` with PFX.
-2. `docs/BENCHMARKS.md` harness: generate a reproducible 10,000-note vault + 5 MB/60,000-line note; measure Vellum, Obsidian, `solomd`, and `Lokus` on the **same Windows PC**, 3 medians, raw JSON saved.
-3. Publish the table **including every loss** and methodology caveats (like `hema` and `Napkin Canvas` did).
-4. README, 30-second demo video, `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md`.
+1. NSIS per-user installer (`%LOCALAPPDATA%\Programs\Vellum`, no admin), PATH entry, Start Menu shortcut, "Open folder with Vellum" context menu.
+2. **Code signing (required before public release):** sign `vellum.exe`, `vellum.com` and `Vellum-<version>-setup.exe` in CI (EV cert or Azure Trusted Signing; secrets only in CI), verify with `signtool verify /pa /v`, publish `SHA256SUMS.txt`. Unsigned builds are labelled dev-only. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
+3. `docs/BENCHMARKS.md` harness: generate a reproducible 10,000-note vault + 5 MB/60,000-line note; measure Vellum, Obsidian, `solomd`, and `Lokus` on the **same Windows PC**, 3 medians, raw JSON saved.
+4. Publish the table **including every loss** and methodology caveats (like `hema` and `Napkin Canvas` did).
+5. README, 30-second demo video, `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md`.
 
 **Done when:** fresh Windows user profile installs Vellum without admin and opens an existing Obsidian vault; benchmark table is real, reproducible and honest.
 
@@ -140,7 +141,7 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 
 ## M8 — v1.0 Release (Day 26)
 
-1. GitHub Release with signed/unsigned `.exe` installer + checksums.
+1. GitHub Release with the **code-signed** `.exe` installer + `SHA256SUMS.txt` (signed only after M7 signing is wired; otherwise mark as unsigned dev snapshot).
 2. PR to `neiii/awesome-blood` (`projects.json`) and `slimhk45/awesome-obsidian-alternatives`.
 3. Show HN + X post with the benchmark table and the "open your Obsidian vault, no Electron, no WebView2, 40 MB RAM" story.
 4. Triage issues → feed v1.1 (`ROADMAP.md`: graph view, importer, WYSIWYG tables).
