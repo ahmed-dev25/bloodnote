@@ -219,6 +219,7 @@ pub struct Gui {
     pub ed_drag_anchor: u64 = 0u64
     pub ed_last_click_ns: u64 = 0u64
     pub ed_last_click_off: u64 = 0u64
+    pub capture_focus: bool = false
     pub sidebar_drag: bool = false
     pub caret_on: bool = true
     pub ui_dirty: bool = false
@@ -316,6 +317,11 @@ pub fn folder_field() -> ui.Id {
     ui.key("root").child("main").child("editor_col").child("folder_field")
 }
 
+// Key path of the quick-capture field.
+pub fn capture_field() -> ui.Id {
+    ui.key("root").child("main").child("editor_col").child("capture_field")
+}
+
 // Which field the editor focus returns to after an overlay closes or an action
 // asks for a refocus: palette search, find, rename, folder prompt, or the note body.
 pub fn refocus_target(g: Gui) -> ui.Id {
@@ -323,6 +329,7 @@ pub fn refocus_target(g: Gui) -> ui.Id {
     if g.app.find_open && g.find_focus { return find_field() }
     if g.app.rename_open && g.rename_focus { return rename_field() }
     if g.app.folder_open && g.folder_focus { return folder_field() }
+    if g.app.capture_open && g.capture_focus { return capture_field() }
     body_field()
 }
 
@@ -414,6 +421,13 @@ pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostE
         let button = (e.mods >> 16u32) & 3u32
         if button != 0u32 { return false }
         let mods = ui.engine.mac_mods(e.mods)
+        // Clicking into the editor dismisses transient overlays.
+        g.app.palette_open = false
+        g.app.picker_open = false
+        g.app.help_open = false
+        g.app.rename_open = false
+        g.app.folder_open = false
+        g.caret_on = true
         let sel = g.editor.selection()
         let caret_row = rows_row_for(g.ed_rows.view_of(), sel.caret)
         // Clicking a task checkbox toggles it on disk-backed text right away.
@@ -893,6 +907,8 @@ pub fn apply(mut s: AppState, move msg: Msg) {
             s.folder_open = false
             s.folder_armed = false
             s.folder_text = ""
+            s.capture_open = false
+            s.capture_text = ""
         }
         .ToggleTheme => s.dark = !s.dark
         .TogglePreview => s.preview = !s.preview
@@ -1441,6 +1457,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let is_close_find = msg == .CloseFind
     let msg_close_palette = msg == .ClosePalette
     let msg_toggle_rename = msg == .ToggleRename
+    let msg_toggle_capture = msg == .ToggleCapture || msg == .CaptureSubmit
     let is_folder_submit = msg == .FolderSubmit
     let msg_folder_toggle = msg == .ToggleNewFolder || msg == .ToggleRenameFolder || msg == .ToggleDeleteFolder
     let is_save_search = msg == .SaveCurrentSearch
@@ -1740,6 +1757,16 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         g.refocus = true
     }
     if !g.app.rename_open { g.rename_focus = false }
+    if msg_toggle_capture {
+        if g.app.capture_open {
+            g.capture_focus = true
+            g.refocus = true
+        } else {
+            g.capture_focus = false
+            g.refocus = true
+        }
+    }
+    if !g.app.capture_open { g.capture_focus = false }
     if msg_folder_toggle && g.app.folder_open {
         g.folder_focus = true
         g.refocus = true
@@ -2362,6 +2389,20 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     let heading = v.style(ui.Style { color: .Some(t.accent) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let count = s.notes.len()
+    // Responsive layout: cap the sidebar and shrink/auto-hide side panes so the
+    // editor always keeps usable width on 1280 px and 1100 px windows.
+    let vw = v.width();
+    let side_cap = if vw > 760.0 { (vw * 0.26).to_u64() } else { 180u64 }
+    let mut_side_w = s.sidebar_w
+    if mut_side_w > side_cap { mut_side_w = side_cap }
+    if mut_side_w < 160u64 { mut_side_w = 160u64 }
+    let pane_budget = vw - (if s.sidebar { mut_side_w.to_f32() } else { 0.0 })
+    let mut_pv_w = if s.preview && s.split { 250.0 } else { 300.0 }
+    let show_prev = s.preview && (pane_budget - mut_pv_w >= 340.0)
+    if show_prev && s.split && (pane_budget - mut_pv_w - 190.0 < 340.0) { mut_pv_w = 230.0 }
+    let show_back = s.split && (pane_budget - (if show_prev { mut_pv_w } else { 0.0 }) - 190.0 >= 340.0)
+    let center_w = pane_budget - (if show_prev { mut_pv_w } else { 0.0 }) - (if show_back { 190.0 } else { 0.0 })
+    let compact = center_w < 560.0
     // Custom live-preview editor styles (monospace grid so caret/selection math
     // matches glyph positions exactly).
     let mono = ui.Font.sized(13.0, ui.FACE_MONO)
@@ -2419,7 +2460,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
             if s.sidebar {
                 let rows = sidebar_rows(s.notes.view_of(), s.collapsed.view_of())
                 let sel_now = if count == 0u64 { 0u64 } else { s.selected % count }
-                v.scroll("sidebar_scroll", ui.Box { w: ui.Sizing.Fixed { pt: s.sidebar_w.to_f32() }, h: .Fill, gap: 4.0, style: side }, |mut v| {
+                v.scroll("sidebar_scroll", ui.Box { w: ui.Sizing.Fixed { pt: mut_side_w.to_f32() }, h: .Fill, gap: 4.0, style: side }, |mut v| {
                     v.text("side_label", "VAULT — ${std.text.show(count)} NOTES", muted)
                     let ri = 0u64
                     let row_cap = if g.first_frame_us == 0u64 { 60u64 } else { 300u64 }
@@ -2551,18 +2592,18 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     }
                 }
                 v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
-                    v.button("save", "Save (Ctrl+S)", .Save)
+                    v.button("save", if compact { "Save" } else { "Save (Ctrl+S)" }, .Save)
                     if s.external_conflict {
-                        v.button("conflict_reload", "Changed on disk: reload (discard mine)", .ReloadNote)
+                        v.button("conflict_reload", if compact { "Reload (changed on disk)" } else { "Changed on disk: reload (discard mine)" }, .ReloadNote)
                     } else {
                         v.button("reload", "Reload", .ReloadNote)
                     }
-                    v.button("daily", "Daily (Ctrl+D)", .OpenDaily)
+                    v.button("daily", if compact { "Daily" } else { "Daily (Ctrl+D)" }, .OpenDaily)
                     v.button("next", "Next", .NextNote)
                     v.button("rename", "Rename", .ToggleRename)
                     v.button("delete", if s.delete_armed { "Confirm delete" } else { "Delete" }, .DeleteNote)
-                    v.button("tasks", "Tasks (Ctrl+T)", .ToggleTasks)
-                    v.button("capture", "Capture (Ctrl+Shift+C)", .ToggleCapture)
+                    v.button("tasks", if compact { "Tasks" } else { "Tasks (Ctrl+T)" }, .ToggleTasks)
+                    v.button("capture", if compact { "Capture" } else { "Capture (Ctrl+Shift+C)" }, .ToggleCapture)
                 }
                 if s.find_open {
                     v.row("find_row", ui.Box { gap: 8.0, style: bar, align: .Center }) { mut v =>
@@ -2767,9 +2808,9 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if s.preview {
+            if show_prev {
                 let outs = merge_out_links(outgoing_links(g.link_idx, s.selected_key()), g.md_links.view_of(), s.selected_key())
-                v.scroll("preview_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 330.0 }, h: .Fill, gap: 4.0, style: side }, |mut v| {
+                v.scroll("preview_scroll", ui.Box { w: ui.Sizing.Fixed { pt: mut_pv_w }, h: .Fill, gap: 4.0, style: side }, |mut v| {
                     v.text("preview_label", "PREVIEW", muted)
                     let pi = 0u64
                     while pi < g.preview.len() {
@@ -2831,9 +2872,9 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                     }
                 })
             }
-            if s.split {
+            if show_back {
                 let backs = backlink_views(g.link_idx, s.docs.view_of(), s.selected_key()) ?? []
-                v.scroll("back_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 240.0 }, h: .Fill, gap: 6.0, style: side }, |mut v| {
+                v.scroll("back_scroll", ui.Box { w: ui.Sizing.Fixed { pt: 190.0 }, h: .Fill, gap: 6.0, style: side }, |mut v| {
                     v.text("back_label", "BACKLINKS", muted)
                     if backs.is_empty() {
                         v.text("back_empty", "No incoming links", ui.StyleId.none())
@@ -2947,6 +2988,7 @@ pub fn main() -> u8 {
             let was_find = w.eph.focus == find_field()
             let was_rename = w.eph.focus == rename_field()
             let was_folder = w.eph.focus == folder_field()
+            let was_capture = w.eph.focus == capture_field()
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let z = 0u64
             while z < 32u64 {
@@ -3029,6 +3071,23 @@ pub fn main() -> u8 {
                     i += 1u64
                 }
             }
+            // Capture field: Enter submits, Escape cancels.
+            if was_capture && g.app.capture_open {
+                let i = 0u64
+                while i < 32u64 {
+                    let e = into[i]
+                    if e.kind == 0u32 { break }
+                    if e.kind == ui.engine.EV_KEY && g.app.capture_open {
+                        let kk = ui.engine.mac_key(e.a)
+                        let mm = ui.engine.mac_mods(e.mods)
+                        if !mm.cmd && !mm.ctrl && !mm.opt {
+                            if kk is ui.KeyIn.Enter { ui.dispatch_with(mut w, mut g, .CaptureSubmit, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                            if kk is ui.KeyIn.Escape { ui.dispatch_with(mut w, mut g, .ClosePalette, gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) }) }
+                        }
+                    }
+                    i += 1u64
+                }
+            }
             // Rename field: Enter applies the rename, Escape cancels it.
             if was_rename && g.app.rename_open {
                 let i = 0u64
@@ -3071,7 +3130,14 @@ pub fn main() -> u8 {
             }
             // Capture the presented editor rect and focus for the next draw/hit-test.
             g.ed_rect = ui.Scene.rect_of(w, body_field()) ?? g.ed_rect
+            let was_ed_focused = g.ed_focused
             g.ed_focused = w.eph.focus == body_field()
+            if g.ed_focused && !was_ed_focused {
+                g.caret_on = true
+                w.invalidate()
+            } else if g.ed_focused != was_ed_focused {
+                w.invalidate()
+            }
             let now = now_ms()
             // Background vault loading: read a batch of notes per frame until done.
             pump_loading(mut g, 96u64)
