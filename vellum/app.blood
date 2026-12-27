@@ -220,6 +220,7 @@ pub struct Gui {
     pub ed_last_click_ns: u64 = 0u64
     pub ed_last_click_off: u64 = 0u64
     pub sidebar_drag: bool = false
+    pub caret_on: bool = true
     pub watch_handle: u64 = 0u64
     pub watch_root: str = ""
     pub last_watch_poll_ms: u64 = 0u64,
@@ -1089,6 +1090,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
         g.app.body = cur.clone()
         g.app.dirty = cur != g.app.saved_text
         g.app.status = "modified"
+        g.caret_on = true
         g.autosave.note_edit(now)
         let key = g.app.selected_key()
         update_doc_text(mut g.app, key.clone(), cur.clone())
@@ -2315,6 +2317,38 @@ pub fn bloodnote_theme(dark: bool) -> ui.Theme {
     }
 }
 
+// Blood-drop brand mark painted on a 22x22 canvas in the top bar.
+pub fn paint_blood_logo(mut c: ui.canvas.Ctx, ink: ui.Color, gloss: ui.Color) {
+    let tip = ui.canvas.Pt.new(11.0, 1.2)
+    let l = ui.canvas.Pt.new(5.4, 11.2)
+    let r = ui.canvas.Pt.new(16.6, 11.2)
+    c.tri_solid(tip, l, r, ink, 0u32)
+    let cx = 11.0
+    let cy = 13.0
+    let rad = 6.3
+    let segs = 18u32
+    let prev = ui.canvas.Pt.new(cx + rad, cy)
+    let i = 1u32
+    while i <= segs {
+        let a = std.f32.TAU * i.to_f32() / segs.to_f32()
+        let cur = ui.canvas.Pt.new(cx + rad * std.f32.cos(a), cy + rad * std.f32.sin(a))
+        c.tri_solid(ui.canvas.Pt.new(cx, cy), prev, cur, ink, 0u32)
+        prev = cur
+        i += 1u32
+    }
+    let hx = 8.7
+    let hy = 11.2
+    let hr = 1.75
+    let prev2 = ui.canvas.Pt.new(hx + hr, hy)
+    let j = 1u32
+    while j <= 12u32 {
+        let a2 = std.f32.TAU * j.to_f32() / 12.0
+        let cur2 = ui.canvas.Pt.new(hx + hr * std.f32.cos(a2), hy + hr * std.f32.sin(a2) * 1.5)
+        c.tri_solid(ui.canvas.Pt.new(hx, hy), prev2, cur2, gloss, 0u32)
+        prev2 = cur2
+        j += 1u32
+    }
+}
 pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     let s = g.app.clone()
     let t = bloodnote_theme(s.dark)
@@ -2347,6 +2381,9 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
 
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
+            v.canvas_static("logo", ui.Size { w: 22.0, h: 22.0 }, |mut c: ui.canvas.Ctx| {
+                paint_blood_logo(mut c, accent, ui.Color.srgb(255u8, 206u8, 214u8, 0.85))
+            })
             v.text("brand", "Bloodnote", heading)
             v.text("vault", if s.vault_name.is_empty() { "no vault" } else { s.vault_name.clone() }, muted)
             v.button("nav_back", "← Back", .NavBack)
@@ -2487,7 +2524,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                 }
                                 sri += 1u64
                             }
-                            if g.ed_focused && rows.len() > 0u64 {
+                            if g.ed_focused && g.caret_on && rows.len() > 0u64 {
                                 let (cx, cy) = caret_xy(rows.view_of(), text, caret, scroll, g.ed_char_w, ED_LINE_H, 0.0, 0.0)
                                 if cy >= -ED_LINE_H && cy <= rect_h {
                                     canvas_rect(mut c, cx, cy + 2.0, 1.6, ED_LINE_H - 4.0, accent)
@@ -3012,6 +3049,12 @@ pub fn main() -> u8 {
                 g.refocus = false
                 let target = refocus_target(g)
                 w.input_with(mut g, .Focus(target), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
+            }
+            let blink_now = std.sys.Clock.now() / 1000000u64
+            let blink_on = (blink_now / 530u64) % 2u64 == 0u64
+            if g.ed_focused && blink_on != g.caret_on {
+                g.caret_on = blink_on
+                w.invalidate()
             }
             let frame_t0 = std.sys.Clock.now()
             let k = w.step_host_with(g, mut sh, gui_draw)

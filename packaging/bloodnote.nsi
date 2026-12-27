@@ -27,6 +27,8 @@ ${UnStrRep}
 !define APP_NAME "Bloodnote"
 !define APP_VERSION "0.1.0"
 !define APP_PUBLISHER "Bloodnote contributors"
+!define MUI_ICON "..\assets\bloodnote.ico"
+!define MUI_UNICON "..\assets\bloodnote.ico"
 !define APP_EXE "bloodnote.exe"
 !define APP_CLI "bloodnote.com"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
