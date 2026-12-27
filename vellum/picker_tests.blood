@@ -4,11 +4,11 @@ namespace vellum
 // POSIX forms) and MemFs-backed listing / enter / up / jump navigation.
 
 test "parent_dir handles windows, posix and root paths" {
-    assert parent_dir("C:\\Users\\Ahmed\\vault") == "C:\\Users\\Ahmed"
-    assert parent_dir("C:\\Users\\Ahmed\\vault\\") == "C:\\Users\\Ahmed"
+    assert parent_dir("C:\\Users\\example\\vault") == "C:\\Users\\example"
+    assert parent_dir("C:\\Users\\example\\vault\\") == "C:\\Users\\example"
     assert parent_dir("C:\\Users") == "C:\\"
     assert parent_dir("C:\\") == ""
-    assert parent_dir("C:/Users/Ahmed") == "C:/Users"
+    assert parent_dir("C:/Users/example") == "C:/Users"
     assert parent_dir("/home/ahmed") == "/home"
     assert parent_dir("/") == ""
     assert parent_dir("relative") == ""
@@ -22,7 +22,7 @@ test "join_dir and recent entries build paths and labels" {
     assert join_dir("C:\\", "Notes") == "C:\\Notes"
     assert join_dir("C:\\vault\\", "Notes") == "C:\\vault\\Notes"
     assert join_dir("", "Notes") == "Notes"
-    let r = Picker.recent_entries(["C:\\Users\\Ahmed\\Vault", "/home/a/notes", "plain"])
+    let r = Picker.recent_entries(["C:\\Users\\example\\Vault", "/home/a/notes", "plain"])
     assert r.len() == 3u64
     assert r[0u64].name == "Vault"
     assert r[1u64].name == "notes"

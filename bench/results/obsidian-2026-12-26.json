@@ -3,7 +3,7 @@
   "app": "Obsidian",
   "version": "1.16.2.0",
   "kind": "obsidian-gui-benchmark",
-  "fixture": "C:\\Users\\Ahmed\\Documents\\OpenCode\\vellum\\bench\\fixtures\\vault-10k",
+  "fixture": "bench/fixtures/vault-10k",
   "installed_mb": 382.0,
   "start_to_window_runs_ms": [
     514.0,

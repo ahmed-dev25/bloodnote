@@ -1,6 +1,6 @@
 {
   "date": "2026-12-26",
-  "kind": "vellum-cli-process-benchmark",
+  "kind": "bloodnote-cli-process-benchmark",
   "vellum_version": "0.1.0",
   "commit": "6cc6a7a",
   "blood": "0.0.23",
@@ -16,7 +16,7 @@
     "long_note_lines": 60000,
     "long_note_bytes": 6771067
   },
-  "methodology": "Each sample is a fresh dist\\vellum.com process invocation (includes OS process start, stdout pipe, vault scan/index). Median of 3 runs after one warm-up run not counted. Only Vellum is measured here; comparators (Obsidian, solomd, Lokus) are measured manually with the same fixtures - see docs/BENCHMARKS.md.",
+  "methodology": "Each sample is a fresh dist\\vellum.com process invocation (includes OS process start, stdout pipe, vault scan/index). Median of 3 runs after one warm-up run not counted. Only Bloodnote is measured here; comparators (Obsidian, solomd, Lokus) are measured manually with the same fixtures - see docs/BENCHMARKS.md.",
   "results": [
     {
       "name": "files (10k vault scan)",
