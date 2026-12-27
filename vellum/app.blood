@@ -221,6 +221,7 @@ pub struct Gui {
     pub ed_last_click_off: u64 = 0u64
     pub capture_focus: bool = false
     pub sidebar_drag: bool = false
+    pub ed_drag_scroll: bool = false
     pub caret_on: bool = true
     pub ui_dirty: bool = false
     pub watch_handle: u64 = 0u64
@@ -393,8 +394,21 @@ pub fn ed_visible_rows(g: Gui) -> u64 {
     if r < 4u64 { 4u64 } else { r }
 }
 
+// Scroll position for a pointer y (editor-local) on the editor scrollbar.
+pub fn ed_scroll_from_y(g: Gui, ly: f32) -> u64 {
+    let rect_h = if g.ed_rect.h > 60.0 { g.ed_rect.h - 2.0 * ED_PAD_Y } else { 470.0 }
+    let vis = ed_visible_rows(g)
+    let total = g.ed_rows.len()
+    if total <= vis { return 0u64 }
+    let max_s = total - vis
+    let mut_t = (ly - ED_PAD_Y) / rect_h
+    if mut_t < 0.0 { mut_t = 0.0 }
+    if mut_t > 1.0 { mut_t = 1.0 }
+    (mut_t * max_s.to_f32()).to_u64()
+}
+
 // Raw pointer events over the custom editor: click/drag selection, double-click
-// word selection, wheel scrolling. Coordinates are window points * 16.
+// word selection, wheel scrolling, scrollbar dragging. Coordinates are window points * 16.
 pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostEvent) -> bool needs { std.sys.Clock } {
     if e.kind != ui.engine.EV_DOWN && e.kind != ui.engine.EV_MOVE && e.kind != ui.engine.EV_UP && e.kind != ui.engine.EV_SCROLL { return false }
     let rect = g.ed_rect
@@ -405,6 +419,10 @@ pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostE
     let lx = x - rect.x
     let ly = y - rect.y
     if e.kind == ui.engine.EV_MOVE {
+        if g.ed_drag_scroll {
+            g.ed_scroll = ed_scroll_from_y(g, ly)
+            return true
+        }
         if !g.ed_drag { return false }
         let caret_row = rows_row_for(g.ed_rows.view_of(), g.editor.selection().caret)
         let off = hit_offset(g.ed_rows.view_of(), g.editor.text(), caret_row, lx, ly, g.ed_scroll, g.ed_char_w, ED_LINE_H, ED_PAD_X, ED_PAD_Y)
@@ -420,6 +438,14 @@ pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostE
         if !inside { return false }
         let button = (e.mods >> 16u32) & 3u32
         if button != 0u32 { return false }
+        // Scrollbar column on the right edge of the editor.
+        if x >= rect.x + rect.w - ED_PAD_X - 10.0 && g.ed_rows.len() > ed_visible_rows(g) {
+            g.ed_scroll = ed_scroll_from_y(g, ly)
+            g.ed_drag_scroll = true
+            g.app.palette_open = false
+            g.app.help_open = false
+            return true
+        }
         let mods = ui.engine.mac_mods(e.mods)
         // Clicking into the editor dismisses transient overlays.
         g.app.palette_open = false
@@ -485,6 +511,10 @@ pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostE
         return true
     }
     if e.kind == ui.engine.EV_UP {
+        if g.ed_drag_scroll {
+            g.ed_drag_scroll = false
+            return true
+        }
         if g.ed_drag {
             g.ed_drag = false
             return true
@@ -2148,6 +2178,33 @@ pub fn editor_key(mut w: ui.Scene<Msg>, mut g: Gui, host: u64, e: ui.engine.Host
         g.sug_suppressed = true
         return true
     }
+    // Ctrl+Home / Ctrl+End jump to the document bounds (Shift extends).
+    if mods.ctrl && !mods.opt && (key is ui.KeyIn.Home || key is ui.KeyIn.End) {
+        let to = if key is ui.KeyIn.Home { 0u64 } else { g.editor.len() }
+        let sel = g.editor.selection()
+        let anchor = if mods.shift { sel.anchor } else { to }
+        let _ = EditorDoc.set_selection(mut g.editor, anchor, to)
+        return true
+    }
+    // PageUp / PageDown move the caret by a viewport of rows (Shift extends).
+    if !mods.ctrl && !mods.opt && (key is ui.KeyIn.PageUp || key is ui.KeyIn.PageDown) {
+        let rn = g.ed_rows.len()
+        if rn > 0u64 {
+            let cr = rows_row_for(g.ed_rows.view_of(), g.editor.selection().caret)
+            let vis = ed_visible_rows(g)
+            let page = if vis > 2u64 { vis - 2u64 } else { 1u64 }
+            let tr = if key is ui.KeyIn.PageUp {
+                if cr > page { cr - page } else { 0u64 }
+            } else {
+                if cr + page < rn { cr + page } else { rn - 1u64 }
+            }
+            let off = g.ed_rows[tr].start
+            let sel = g.editor.selection()
+            let anchor = if mods.shift { sel.anchor } else { off }
+            let _ = EditorDoc.set_selection(mut g.editor, anchor, off)
+        }
+        return true
+    }
     let edit = ui.edit_key(key, mods)
     match edit {
         .Pass => {
@@ -2567,6 +2624,18 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                     }
                                 }
                                 sri += 1u64
+                            }
+                            // Slim editor scrollbar (track + draggable thumb).
+                            let ed_vis_n = ed_visible_rows(g)
+                            let ed_tot = rows.len()
+                            if ed_tot > ed_vis_n && rect_h > 20.0 {
+                                let track_x = rect_w - 7.0
+                                canvas_rect(mut c, track_x, 0.0, 4.0, rect_h, ui.Color { a: 0.16, ..t.text })
+                                let thumb_h = if rect_h * ed_vis_n.to_f32() / ed_tot.to_f32() < 28.0 { 28.0 } else { rect_h * ed_vis_n.to_f32() / ed_tot.to_f32() }
+                                let max_s = (ed_tot - ed_vis_n).to_f32()
+                                let frac = if max_s > 0.0 { scroll.to_f32() / max_s } else { 0.0 }
+                                let thumb_y = (rect_h - thumb_h) * frac
+                                canvas_rect(mut c, track_x - 0.5, thumb_y, 5.0, thumb_h, accent)
                             }
                             if g.ed_focused && g.caret_on && rows.len() > 0u64 {
                                 let (cx, cy) = caret_xy(rows.view_of(), text, caret, scroll, g.ed_char_w, ED_LINE_H, 0.0, 0.0)
