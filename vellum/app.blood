@@ -2287,22 +2287,51 @@ pub fn absorb_click_caret<Msg>(mut w: ui.Scene<Msg>, mut g: Gui) {
 
 // ---- drawing --------------------------------------------------------------
 
+// Bloodnote's dark-red "blood eclipse" palette: near-black wine background,
+// deep crimson surfaces and borders, rose-white text, and a bright blood-red
+// accent for headings, caret and selection. The light mode is a warm parchment
+// rose with red accents.
+pub fn bloodnote_theme(dark: bool) -> ui.Theme {
+    if dark {
+        ui.Theme {
+            bg: ui.Color.from_rgb(0x0d0407u32, 1.0)
+            surface: ui.Color.from_rgb(0x17080cu32, 1.0)
+            border: ui.Color.from_rgb(0x4a1622u32, 1.0)
+            text: ui.Color.from_rgb(0xf6e6eau32, 1.0)
+            muted: ui.Color.from_rgb(0xb08c94u32, 1.0)
+            subtle: ui.Color.from_rgb(0x7a5a62u32, 1.0)
+            accent: ui.Color.from_rgb(0xff3a4cu32, 1.0)
+        }
+    } else {
+        ui.Theme {
+            bg: ui.Color.from_rgb(0xfff7f8u32, 1.0)
+            surface: ui.Color.from_rgb(0xf7e9ecu32, 1.0)
+            border: ui.Color.from_rgb(0xe3c2cau32, 1.0)
+            text: ui.Color.from_rgb(0x2a0c12u32, 1.0)
+            muted: ui.Color.from_rgb(0x84515cu32, 1.0)
+            subtle: ui.Color.from_rgb(0x9a6a74u32, 1.0)
+            accent: ui.Color.from_rgb(0xc2182cu32, 1.0)
+        }
+    }
+}
+
 pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     let s = g.app.clone()
-    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let t = bloodnote_theme(s.dark)
     let root = v.style(ui.Style { bg: .Some(t.bg) })
-    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 8.0) })
-    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) })
+    let bar = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, pad: ui.Insets.xy(12.0, 8.0) })
+    let side = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, pad: ui.Insets.all(12.0) })
     let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
-    let heading = v.style(ui.Style { color: .Some(t.text) })
+    let heading = v.style(ui.Style { color: .Some(t.accent) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let count = s.notes.len()
     // Custom live-preview editor styles (monospace grid so caret/selection math
     // matches glyph positions exactly).
     let mono = ui.Font.sized(13.0, ui.FACE_MONO)
-    let accent = if s.dark { ui.Color.srgb(122u8, 162u8, 247u8, 1.0) } else { ui.Color.srgb(37u8, 99u8, 235u8, 1.0) }
-    let sel_ink = if s.dark { ui.Color.srgb(88u8, 132u8, 255u8, 0.30) } else { ui.Color.srgb(37u8, 99u8, 235u8, 0.22) }
-    let ed_box = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(ED_PAD_X, ED_PAD_Y), clip_children: true })
+    let accent = t.accent
+    let sel_ink = if s.dark { ui.Color.srgb(255u8, 58u8, 76u8, 0.30) } else { ui.Color.srgb(194u8, 24u8, 44u8, 0.20) }
+    let ed_bg = if s.dark { ui.Color.srgb(11u8, 3u8, 6u8, 1.0) } else { ui.Color.srgb(255u8, 247u8, 248u8, 1.0) }
+    let ed_box = v.style(ui.Style { bg: .Some(ed_bg), border: .Some(t.border), border_w: 1.0, pad: ui.Insets.xy(ED_PAD_X, ED_PAD_Y), clip_children: true })
     let ed_st_base = v.style(ui.Style { font: mono, color: .Some(t.text), skip_text_measure: true })
     let ed_st_active = v.style(ui.Style { font: mono, color: .Some(t.text), skip_text_measure: true })
     let ed_st_h1 = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(accent), skip_text_measure: true })

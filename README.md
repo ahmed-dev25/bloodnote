@@ -37,6 +37,7 @@ The installer adds Start Menu shortcuts, a PATH entry for the CLI, and an **“O
 - **Outline** in the preview pane with one-click heading jumps; in-note `[[#Heading]]` links are listed too.
 - **Rename or move** a note or folder and every `[[wikilink]]` in the vault is rewritten automatically.
 - **Folder actions**: new folder (`Ctrl+Shift+N`), rename folder, two-step delete folder.
+- **Blood-red eclipse dark theme** (near-black wine background, crimson borders, rose-white text, blood-red accents for headings, caret and selection) plus a warm parchment light mode.
 - **Drag-resizable sidebar**, collapsible folders, back/forward history (`Ctrl+[` / `Ctrl+]`).
 - **Quick switch** (`Ctrl+O`) ranks exact, prefix and fuzzy title/key matches; **command palette** (`Ctrl+P`) searches snippets, saves searches, and runs commands.
 - **Duplicate note**, **templates** from `Templates/` with `{{date}}`/`{{title}}`, and **saved searches**.
