@@ -22,6 +22,35 @@ pub struct SearchHit {
 
 pub fn init_schema() -> () needs { sql.Db } fails { sql.Error } {
     sql.exec_script("CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(key, title, body, tokenize='unicode61');")?
+    sql.exec_script("CREATE TABLE IF NOT EXISTS index_meta(key TEXT PRIMARY KEY, sig TEXT);")?
+}
+
+@derive(sql.Row)
+pub struct MetaRow {
+    pub key: str,
+    pub sig: str,
+}
+
+pub fn load_meta() -> Vec<MetaRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<MetaRow>("SELECT key, sig FROM index_meta", [])?
+}
+
+pub fn meta_sig_of(rows: [MetaRow], key: str) -> str {
+    let i = 0u64
+    while i < rows.len() {
+        if rows[i].key == key { return rows[i].sig.clone() }
+        i += 1u64
+    }
+    ""
+}
+
+pub fn set_meta(key: str, sig: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM index_meta WHERE key = ?", [sql.text(key)])?
+    let _ = sql.exec("INSERT INTO index_meta(key, sig) VALUES(?, ?)", [sql.text(key), sql.text(sig)])?
+}
+
+pub fn del_meta(key: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM index_meta WHERE key = ?", [sql.text(key)])?
 }
 
 pub fn count_notes() -> i64 needs { sql.Db } fails { sql.Error } {

@@ -107,3 +107,29 @@ namespace vellum
         assert r6.code == 1u8 && r6.output.contains("no such folder")
     }
 }
+@tag("native") test "persistent FTS index syncs incrementally on a file-backed database" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Alpha", "first alpha content".clone())?
+        write_note("v", "Beta", "second beta note".clone())?
+        provide { sql.sqlite.Open("idx/vault.db", .{}) } {
+            // first sync indexes both notes
+            assert vellum.cli.sync_index("v".clone())? == 2u64
+            assert vellum.count_notes()? == 2i64
+            assert vellum.search("first".clone(), 10u64)?.len() == 1u64
+            // second sync with no changes skips both (meta signatures unchanged)
+            assert vellum.cli.sync_index("v".clone())? == 2u64
+            assert vellum.count_notes()? == 2i64
+            // changed note reindexes; new content is searchable, old term gone
+            write_note("v", "Alpha", "replaced gamma text here".clone())?
+            let _ = vellum.cli.sync_index("v".clone())?
+            assert vellum.search("gamma".clone(), 10u64)?.len() == 1u64
+            assert vellum.search("first".clone(), 10u64)?.len() == 0u64
+            // removed note is dropped from the index
+            std.sys.Fs.remove("v/Beta.md")?
+            let _ = vellum.cli.sync_index("v".clone())?
+            assert vellum.count_notes()? == 1i64
+            assert vellum.search("beta".clone(), 10u64)?.len() == 0u64
+            assert vellum.load_meta()?.len() == 1u64
+        }
+    }
+}

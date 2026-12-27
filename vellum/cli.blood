@@ -33,28 +33,74 @@ fn rest_from(args: [str], start: u64) -> str {
     std.text.join(parts, " ")
 }
 
-// Rebuild the SQLite FTS index for a vault from its Markdown files.
+fn file_sig(root: str, key: str) -> str needs { std.sys.Fs } {
+    let path = vellum.note_path(root, key)
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { e => .None }
+    match st {
+        .Some(s) => std.text.join([std.text.show(s.len), ":", std.text.show(s.modified)], ""),
+        .None => "",
+    }
+}
+
+// Stable on-disk index path per vault under %LOCALAPPDATA%\Vellum\index\.
+pub fn index_db_path(vault: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = vellum.local_dir()
+    if dir.is_empty() { return "" }
+    let low = vellum.ascii_lower(vault.clone()) ?? vault.clone()
+    let h = 7u64
+    let i = 0u64
+    while i < low.len() {
+        h = (h * 131u64 + low.byte(i).to_u64()) % 1000000007u64
+        i += 1u64
+    }
+    std.text.join([dir, "index\\", std.text.join([std.text.show(h), ".db"], "")], "")
+}
+
+// Incrementally sync the SQLite FTS index for a vault from its Markdown files:
+// unchanged notes (same length + mtime) are skipped, changed notes reindexed,
+// removed notes dropped. Works on any sql.Db (file-backed Open or in-memory).
 pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error, std.Malformed } {
     vellum.init_schema()?
-    vellum.clear_all()?
-    let keys = vellum.scan_markdown(root)?
-    // One transaction for the whole rebuild: without it every INSERT autocommits and
-    // the in-memory FTS rebuild of 10k notes takes longer than a minute.
+    let keys = vellum.scan_markdown(root.clone())?
+    let meta = vellum.load_meta()?
+    let sigs: Vec<str> = []
+    let changed: Vec<u64> = []
+    let i = 0u64
+    while i < keys.len() {
+        let sig = file_sig(root.clone(), keys[i].clone())
+        sigs.push(sig.clone())
+        let old = vellum.meta_sig_of(meta.view_of(), keys[i].clone())
+        if sig.is_empty() || old != sig { changed.push(i) }
+        i += 1u64
+    }
+    let stale: Vec<str> = []
+    let m = 0u64
+    while m < meta.len() {
+        if !keys.contains(meta[m].key) { stale.push(meta[m].key.clone()) }
+        m += 1u64
+    }
     let root2 = root.clone()
     sql.tx(|mut t: sql.Tx| -> u64 {
         let tid: u64 = t.id()
         provide { sql.InTx(tid) } {
-            let i = 0u64
-            while i < keys.len() {
-                let text = vellum.read_note(root2.clone(), keys[i].clone())?
-                vellum.insert_note(keys[i].clone(), text)?
-                i += 1u64
+            let ci = 0u64
+            while ci < changed.len() {
+                let ix = changed[ci]
+                let text = vellum.read_note(root2.clone(), keys[ix].clone())?
+                vellum.index_note(keys[ix].clone(), text)?
+                vellum.set_meta(keys[ix].clone(), sigs[ix].clone())?
+                ci += 1u64
+            }
+            let si = 0u64
+            while si < stale.len() {
+                vellum.remove_note(stale[si].clone())?
+                vellum.del_meta(stale[si].clone())?
+                si += 1u64
             }
         }
         keys.len()
     })?
 }
-
 pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { std.Malformed, std.sys.IoError, sql.Error } {
     if args.len() == 0u64 { return cli_err(usage()) }
     let cmd = args[0].clone()
@@ -253,16 +299,45 @@ pub fn main() -> u8 {
         if args.len() == 1u64 && args[0] == "vaults" {
             args.push(vellum.local_dir())
         }
+        let uses_db = args.len() >= 2u64 && (args[0] == "mcp" || args[0] == "search" || args[0] == "index")
+        let db_path = if uses_db { index_db_path(args[1].clone()) } else { "" }
         if args[0] == "mcp" {
             if args.len() < 2u64 {
                 emit("usage: mcp <vault>\n")
                 return 1u8
+            }
+            if !db_path.is_empty() {
+                let vault = args[1].clone()
+                let opened: Option<u8> = try {
+                    provide { std.sys.Clock.Live, sql.sqlite.Open(db_path.clone(), .{}) } {
+                        .Some(vellum.mcp.serve(vault.clone())?)
+                    }
+                } catch { e => .None }
+                match opened {
+                    .Some(code) => return code,
+                    .None => {}
+                }
             }
             return try {
                 provide { std.sys.Clock.Live, sql.sqlite.Memory } {
                     vellum.mcp.serve(args[1].clone())?
                 }
             } catch { e => 2u8 }
+        }
+        if !db_path.is_empty() {
+            let args_file = args.clone()
+            let opened: Option<CliResult> = try {
+                provide { std.sys.Clock.Live, sql.sqlite.Open(db_path.clone(), .{}) } {
+                    .Some(dispatch(args_file)?)
+                }
+            } catch { e => .None }
+            match opened {
+                .Some(rr) => {
+                    emit(rr.output.clone())
+                    return rr.code
+                }
+                .None => {}
+            }
         }
         return try {
             provide { std.sys.Clock.Live, sql.sqlite.Memory } {
