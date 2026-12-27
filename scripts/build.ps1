@@ -28,6 +28,10 @@ foreach ($dir in @((Join-Path $env:LOCALAPPDATA "Programs\Blood\bin"), (Join-Pat
     }
 }
 
+Write-Host "==> blood pkg fetch" -ForegroundColor Cyan
+& $blood pkg fetch
+if ($LASTEXITCODE -ne 0) { throw "blood pkg fetch failed" }
+
 Write-Host "==> blood check" -ForegroundColor Cyan
 & $blood check
 if ($LASTEXITCODE -ne 0) { throw "blood check failed" }
