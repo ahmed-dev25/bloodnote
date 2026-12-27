@@ -11,4 +11,6 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
+    ffi: .Some { value: Ffi { symbols: ["FindFirstChangeNotificationW", "WaitForSingleObject", "FindNextChangeNotification", "FindClose"]
+        windows: Link { libs: ["kernel32"] } } }
 }

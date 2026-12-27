@@ -1,0 +1,81 @@
+namespace vellum
+
+// Win32 filesystem change notification via FFI (FindFirstChangeNotificationW).
+// Polled with a zero timeout from the UI loop; when signaled the directory is
+// re-armed with FindNextChangeNotification and the caller rescans the vault.
+// Non-Windows builds simply keep watch_handle == 0 and fall back to polling.
+
+extern service WinWatch {
+    fn find_first_notification(@ptr path: [u16], watch_subtree: i32, flags: u32) -> u64 = "FindFirstChangeNotificationW"
+    fn wait_for_single_object(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn find_next_change_notification(handle: u64) -> i32 = "FindNextChangeNotification"
+    fn find_close_handle(handle: u64) -> i32 = "FindClose"
+}
+
+const FILE_NOTIFY_CHANGE_ALL: u32 = 31u32
+const WATCH_INVALID_HANDLE: u64 = 18446744073709551615u64
+
+// UTF-8 string -> UTF-16 code units (surrogate pairs for non-BMP).
+pub fn utf16_encode(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let n = s.len()
+    let i = 0u64
+    while i < n {
+        let b0 = s.byte(i).to_u32()
+        if b0 < 128u32 {
+            out.push(b0.to_u16())
+            i += 1u64
+            continue
+        }
+        let need = if (b0 & 224u32) == 192u32 { 2u64 } else if (b0 & 240u32) == 224u32 { 3u64 } else if (b0 & 248u32) == 240u32 { 4u64 } else { 1u64 }
+        if need == 1u64 || i + need > n {
+            out.push(63u16)
+            i += 1u64
+            continue
+        }
+        let cp = if need == 2u64 {
+            ((b0 & 31u32) << 6u32) | (s.byte(i + 1u64).to_u32() & 63u32)
+        } else if need == 3u64 {
+            ((b0 & 15u32) << 12u32) | ((s.byte(i + 1u64).to_u32() & 63u32) << 6u32) | (s.byte(i + 2u64).to_u32() & 63u32)
+        } else {
+            ((b0 & 7u32) << 18u32) | ((s.byte(i + 1u64).to_u32() & 63u32) << 12u32) | ((s.byte(i + 2u64).to_u32() & 63u32) << 6u32) | (s.byte(i + 3u64).to_u32() & 63u32)
+        }
+        if cp >= 65536u32 {
+            let v = cp - 65536u32
+            out.push((55296u32 + (v >> 10u32)).to_u16())
+            out.push((56320u32 + (v & 1023u32)).to_u16())
+        } else {
+            out.push(cp.to_u16())
+        }
+        i += need
+    }
+    out
+}
+
+// Starts (or re-targets) the recursive vault watcher. Returns false when the
+// host has no FFI watcher or the path cannot be watched.
+pub fn watcher_start(root: str) -> u64 needs { WinWatch } {
+    if root.is_empty() { return 0u64 }
+    let buf = utf16_encode(root.clone())
+    buf.push(0u16)
+    let h = WinWatch.find_first_notification(buf.view_of(), 1i32, FILE_NOTIFY_CHANGE_ALL)
+    if h == WATCH_INVALID_HANDLE || h == 0u64 { return 0u64 }
+    h
+}
+
+// Non-blocking poll: returns true when the directory changed (and re-arms).
+pub fn watcher_poll(handle: u64) -> bool needs { WinWatch } {
+    if handle == 0u64 { return false }
+    let r = WinWatch.wait_for_single_object(handle, 0u32)
+    if r == 0u32 {
+        let _ = WinWatch.find_next_change_notification(handle)
+        return true
+    }
+    false
+}
+
+pub fn watcher_stop(handle: u64) needs { WinWatch } {
+    if handle != 0u64 {
+        let _ = WinWatch.find_close_handle(handle)
+    }
+}

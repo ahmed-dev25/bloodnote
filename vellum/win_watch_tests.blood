@@ -1,0 +1,11 @@
+namespace vellum
+
+test "utf16_encode encodes ASCII, BMP and surrogate pairs" {
+    let a = utf16_encode("C:\\Notes")
+    assert a.len() == 8u64 && a[0u64] == 67u16 && a[3u64] == 78u16
+    let e = utf16_encode("é") // U+00E9
+    assert e.len() == 1u64 && e[0u64] == 233u16
+    let emoji = utf16_encode("😀") // U+1F600 -> D83D DE00
+    assert emoji.len() == 2u64 && emoji[0u64] == 55357u16 && emoji[1u64] == 56832u16
+    assert utf16_encode("").len() == 0u64
+}
