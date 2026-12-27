@@ -221,6 +221,7 @@ pub struct Gui {
     pub ed_last_click_off: u64 = 0u64
     pub sidebar_drag: bool = false
     pub caret_on: bool = true
+    pub ui_dirty: bool = false
     pub watch_handle: u64 = 0u64
     pub watch_root: str = ""
     pub last_watch_poll_ms: u64 = 0u64,
@@ -1116,6 +1117,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
         g.preview_rev = rev_now
         g.preview_ready = true
         g.last_preview_ms = now
+        g.ui_dirty = true
     }
     // Standard Markdown links `[label](Note.md#H)` for LINKS IN THIS NOTE are
     // parsed on a short debounce (only while preview is open), never per frame.
@@ -1160,6 +1162,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
         g.tasks_cache = all_open_tasks(g.app.docs.view_of())
         g.tasks_dirty = false
         g.last_tasks_ms = now
+        g.ui_dirty = true
     }
     g.today = today_string()
     // Palette / quick-switch hit cache: recomputed only when the query, the mode
@@ -3050,6 +3053,9 @@ pub fn main() -> u8 {
                 let target = refocus_target(g)
                 w.input_with(mut g, .Focus(target), gui_draw, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
             }
+            // Any raw input (typing, arrow keys, mouse drag/click, wheel, sidebar drag)
+            // mutates Gui outside the Scene, so always schedule a redraw for it.
+            if into[0u64].kind != 0u32 { w.invalidate() }
             let blink_now = std.sys.Clock.now() / 1000000u64
             let blink_on = (blink_now / 530u64) % 2u64 == 0u64
             if g.ed_focused && blink_on != g.caret_on {
@@ -3070,6 +3076,10 @@ pub fn main() -> u8 {
             // Background vault loading: read a batch of notes per frame until done.
             pump_loading(mut g, 96u64)
             sync_turn(mut g, now)
+            if g.ui_dirty {
+                g.ui_dirty = false
+                w.invalidate()
+            }
             load_preview_images(mut g, mut sh)
             process_pending(mut w, mut g)
             // FFI directory watcher: instant notice of external adds/edits/renames.
