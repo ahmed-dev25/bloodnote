@@ -518,13 +518,16 @@ pub fn decode_png(bytes: [u8]) -> Option<Bitmap> {
     .Some(Bitmap { w: w, h: h, rgba: out })
 }
 
-// Decodes any supported image format by magic bytes (BMP, PNG); .None otherwise.
+// Decodes any supported image format by magic bytes (PNG, BMP, GIF); .None otherwise.
 pub fn decode_image(bytes: [u8]) -> Option<Bitmap> {
     if bytes.len() >= 8u64 && bytes[0u64] == 137u8 && bytes[1u64] == 80u8 && bytes[2u64] == 78u8 && bytes[3u64] == 71u8 {
         return decode_png(bytes)
     }
     if bytes.len() >= 2u64 && bytes[0u64] == 66u8 && bytes[1u64] == 77u8 {
         return decode_bmp(bytes)
+    }
+    if gif_supported(bytes) {
+        return decode_gif(bytes)
     }
     .None
 }

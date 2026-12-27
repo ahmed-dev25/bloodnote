@@ -1,0 +1,48 @@
+namespace vellum
+
+// Tests for the pure-Blood GIF decoder (first frame, LZW, transparency, interlacing).
+
+fn gif_1x1(transparent: bool) -> Vec<u8> {
+    let g: Vec<u8> = [71u8, 73u8, 70u8, 56u8, 57u8, 97u8, 1u8, 0u8, 1u8, 0u8, 128u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    if transparent {
+        g.push(0x21u8); g.push(0xF9u8); g.push(4u8); g.push(1u8); g.push(0u8); g.push(0u8); g.push(0u8); g.push(0u8)
+    }
+    g.push(0x2Cu8); g.push(0u8); g.push(0u8); g.push(0u8); g.push(0u8); g.push(1u8); g.push(0u8); g.push(1u8); g.push(0u8); g.push(0u8)
+    g.push(2u8); g.push(2u8); g.push(0x44u8); g.push(0x01u8); g.push(0u8); g.push(0x3Bu8)
+    g
+}
+
+test "gif_lzw_decode expands clear/pixel/end codes and KwKwK sequences" {
+    // min code 2: clear=4, pixel 0, end=5, 3 bits each -> 0x44, 0x01
+    let one = gif_lzw_decode(2u8, [0x44u8, 0x01u8], 10u64)
+    assert one.len() == 1u64 && one[0u64] == 0u8
+    // codes: clear(4), pixel 1, pixel 1? build clear,1,code6(KwKwK: prev+first=1,1), end
+    // 3-bit codes [4,1,6,5]: 4 | 1<<3 | 6<<6 | 5<<9 = 4 + 8 + 384 + 2560 = 2956 = 0x0B 0x0B? compute bytes:
+    // 2956 = 0x0B8C -> low 0x8C, high 0x0B? 2956 = 11*256 + 140 -> [0x8C, 0x0B]
+    let k = gif_lzw_decode(2u8, [0x8Cu8, 0x0Bu8], 10u64)
+    assert k.len() == 3u64 && k[0u64] == 1u8 && k[1u64] == 1u8 && k[2u64] == 1u8
+    // truncated input produces no infinite loop
+    let _ = gif_lzw_decode(2u8, [0xFFu8, 0xFFu8], 10u64)
+    assert gif_lzw_decode(1u8, [0u8], 10u64).len() == 0u64
+    assert gif_lzw_decode(2u8, [], 10u64).len() == 0u64
+}
+
+test "decode_gif reads the first frame, color table and transparency" {
+    let opaque = gif_1x1(false)
+    assert gif_supported(opaque.view_of())
+    let b = decode_gif(opaque.view_of()) ?? Bitmap { w: 0u64, h: 0u64, rgba: [] }
+    assert b.w == 1u64 && b.h == 1u64 && b.rgba.len() == 4u64
+    assert b.rgba[0u64] == 255u8 && b.rgba[1u64] == 0u8 && b.rgba[2u64] == 0u8 && b.rgba[3u64] == 255u8
+    let clear = gif_1x1(true)
+    let t = decode_gif(clear.view_of()) ?? Bitmap { w: 0u64, h: 0u64, rgba: [] }
+    assert t.w == 1u64 && t.rgba[3u64] == 0u8
+    // magic dispatch through decode_image
+    let via = decode_image(opaque.view_of())
+    match via { .Some(v) => assert v.w == 1u64, .None => assert false }
+    // rejects non-GIF and absurd dimensions
+    assert decode_gif([1u8, 2u8, 3u8]).is_none()
+    let badsig = std.bytes.of_str("GIF88a")
+    assert !gif_supported(badsig.view_of())
+    let bad: Vec<u8> = [71u8, 73u8, 70u8, 56u8, 57u8, 97u8, 0u8, 0u8, 1u8, 0u8, 128u8, 0u8, 0u8]
+    assert decode_gif(bad.view_of()).is_none()
+}

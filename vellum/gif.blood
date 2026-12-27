@@ -1,0 +1,267 @@
+namespace vellum
+
+// Pure-Blood first-frame GIF decoder (GIF87a/89a): global/local color tables,
+// LZW (min code size 2..8), Graphic Control Extension transparency, sub-block
+// chains. Interlaced frames are de-interlaced. Output is straight-alpha RGBA8
+// on a canvas of the logical screen size, ready for `Window.upload_image`.
+
+fn gif_u16(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64)
+}
+
+// Decodes a GIF LZW byte stream (concatenated sub-blocks) into color indices.
+pub fn gif_lzw_decode(min_code: u8, data: [u8], max_out: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if min_code < 2u8 || min_code > 8u8 || data.is_empty() { return out }
+    let clear = 1u32 << min_code.to_u32()
+    let end = clear + 1u32
+    let prefix: Vec<u32> = []
+    let suffix: Vec<u8> = []
+    let d = 0u32
+    while d < 4096u32 {
+        prefix.push(0u32)
+        suffix.push(0u8)
+        d += 1u32
+    }
+    let base = min_code.to_u32()
+    let mut_next = end + 1u32
+    let mut_size = base + 1u32
+    let mut_prev = 0u32
+    let has_prev = false
+    let bit_pos = 0u64
+    let total_bits = data.len() * 8u64
+    let stack: Vec<u8> = []
+    let go = true
+    while go {
+        if bit_pos + mut_size.to_u64() > total_bits { break }
+        let mut_code = 0u32
+        let k = 0u32
+        while k < mut_size {
+            let bp = bit_pos + k.to_u64()
+            let bit = (data[bp / 8u64].to_u32() >> (bp % 8u64).to_u32()) & 1u32
+            mut_code = mut_code | (bit << k)
+            k += 1u32
+        }
+        bit_pos += mut_size.to_u64()
+        if mut_code == clear {
+            mut_next = end + 1u32
+            mut_size = base + 1u32
+            has_prev = false
+            continue
+        }
+        if mut_code == end { break }
+        if !has_prev {
+            if mut_code >= clear { break }
+            out.push(mut_code.to_u8())
+            mut_prev = mut_code
+            has_prev = true
+            if out.len() >= max_out { return out }
+            continue
+        }
+        let mut_first = 0u8
+        stack.clear()
+        if mut_code < mut_next {
+            let mut_c = mut_code
+            let steps = 0u64
+            while mut_c >= clear && steps < 4096u64 {
+                let ix = mut_c.to_u64()
+                if ix >= 4096u64 { break }
+                stack.push(suffix[ix])
+                mut_c = prefix[ix]
+                steps += 1u64
+            }
+            mut_first = mut_c.to_u8()
+            out.push(mut_first)
+            let si = stack.len()
+            while si > 0u64 {
+                si -= 1u64
+                out.push(stack[si])
+                if out.len() >= max_out { return out }
+            }
+        } else if mut_code == mut_next {
+            let mut_c = mut_prev
+            let steps = 0u64
+            while mut_c >= clear && steps < 4096u64 {
+                let ix = mut_c.to_u64()
+                if ix >= 4096u64 { break }
+                stack.push(suffix[ix])
+                mut_c = prefix[ix]
+                steps += 1u64
+            }
+            mut_first = mut_c.to_u8()
+            out.push(mut_first)
+            let si = stack.len()
+            while si > 0u64 {
+                si -= 1u64
+                out.push(stack[si])
+                if out.len() >= max_out { return out }
+            }
+            out.push(mut_first)
+            if out.len() >= max_out { return out }
+        } else {
+            break
+        }
+        if mut_next < 4096u32 {
+            let ix = mut_next.to_u64()
+            prefix[ix] = mut_prev
+            suffix[ix] = mut_first
+            mut_next += 1u32
+            if mut_next == (1u32 << mut_size) && mut_size < 12u32 {
+                mut_size += 1u32
+            }
+        }
+        mut_prev = mut_code
+        if out.len() >= max_out { go = false }
+    }
+    out
+}
+fn gif_skip_subblocks(b: [u8], p0: u64) -> u64 {
+    let p = p0
+    while p < b.len() {
+        let len = b[p].to_u64()
+        if len == 0u64 { return p + 1u64 }
+        p += 1u64 + len
+    }
+    b.len()
+}
+
+pub fn gif_supported(bytes: [u8]) -> bool {
+    if bytes.len() < 13u64 { return false }
+    bytes[0u64] == 71u8 && bytes[1u64] == 73u8 && bytes[2u64] == 70u8 && bytes[3u64] == 56u8 &&
+    (bytes[4u64] == 55u8 || bytes[4u64] == 57u8) && bytes[5u64] == 97u8
+}
+
+pub fn decode_gif(bytes: [u8]) -> Option<Bitmap> {
+    if !gif_supported(bytes) { return .None }
+    let cw = gif_u16(bytes, 6u64)
+    let ch = gif_u16(bytes, 8u64)
+    if cw == 0u64 || ch == 0u64 || cw > 4096u64 || ch > 4096u64 { return .None }
+    let packed = bytes[10u64].to_u64()
+    let p = 13u64
+    let gct: Vec<u8> = []
+    if (packed & 128u64) != 0u64 {
+        let n = 3u64 * (1u64 << ((packed & 7u64) + 1u64))
+        if p + n > bytes.len() { return .None }
+        let i = 0u64
+        while i < n { gct.push(bytes[p + i]); i += 1u64 }
+    }
+    let mut_pos = p + gct.len()
+    let mut_trans = 255u64
+    let mut_has_trans = false
+    let mut_done = false
+    let mut_drawn = false
+    let mut_rgba: Vec<u8> = []
+    let mut_i = 0u64
+    while mut_i < cw * ch * 4u64 { mut_rgba.push(0u8); mut_i += 1u64 }
+    while !mut_done && mut_pos < bytes.len() {
+        let intro = bytes[mut_pos].to_u64()
+        if intro == 0x3Bu64 {
+            mut_done = true
+            break
+        }
+        if intro == 0x21u64 {
+            if mut_pos + 1u64 >= bytes.len() { break }
+            let label = bytes[mut_pos + 1u64].to_u64()
+            mut_pos += 2u64
+            if label == 0xF9u64 && mut_pos + 5u64 <= bytes.len() && bytes[mut_pos].to_u64() == 4u64 {
+                let gpack = bytes[mut_pos + 1u64].to_u64()
+                mut_has_trans = (gpack & 1u64) != 0u64
+                mut_trans = bytes[mut_pos + 4u64].to_u64()
+            }
+            mut_pos = gif_skip_subblocks(bytes, mut_pos)
+            continue
+        }
+        if intro == 0x2Cu64 {
+            if mut_pos + 10u64 > bytes.len() { break }
+            let left = gif_u16(bytes, mut_pos + 1u64)
+            let top = gif_u16(bytes, mut_pos + 3u64)
+            let iw = gif_u16(bytes, mut_pos + 5u64)
+            let ih = gif_u16(bytes, mut_pos + 7u64)
+            let ipacked = bytes[mut_pos + 9u64].to_u64()
+            let mut_p = mut_pos + 10u64
+            let table: Vec<u8> = []
+            if (ipacked & 128u64) != 0u64 {
+                let n = 3u64 * (1u64 << ((ipacked & 7u64) + 1u64))
+                if mut_p + n > bytes.len() { break }
+                let i = 0u64
+                while i < n { table.push(bytes[mut_p + i]); i += 1u64 }
+                mut_p += n
+            } else {
+                let i = 0u64
+                while i < gct.len() { table.push(gct[i]); i += 1u64 }
+            }
+            if iw == 0u64 || ih == 0u64 || mut_p >= bytes.len() { break }
+            let min_code = bytes[mut_p].to_u64().to_u8()
+            mut_p += 1u64
+            // concatenate data sub-blocks
+            let data: Vec<u8> = []
+            while mut_p < bytes.len() {
+                let len = bytes[mut_p].to_u64()
+                mut_p += 1u64
+                if len == 0u64 { break }
+                let e = if mut_p + len > bytes.len() { bytes.len() } else { mut_p + len }
+                let q = mut_p
+                while q < e { data.push(bytes[q]); q += 1u64 }
+                mut_p = e
+            }
+            let indices = gif_lzw_decode(min_code, data.view_of(), iw * ih)
+            if !mut_drawn && indices.len() > 0u64 {
+                mut_drawn = true
+                let interlaced = (ipacked & 64u64) != 0u64
+                // map source rows to canvas rows (de-interlace if needed)
+                let mut_row_map: Vec<u64> = []
+                if interlaced {
+                    let passes: Vec<(u64, u64)> = [(0u64, 8u64), (4u64, 8u64), (2u64, 4u64), (1u64, 2u64)]
+                    let mut_row = 0u64
+                    for ps in passes {
+                        let mut_y = ps.0
+                        while mut_y < ih {
+                            mut_row_map.push(mut_y)
+                            mut_y += ps.1
+                            mut_row += 1u64
+                        }
+                    }
+                } else {
+                    let yy = 0u64
+                    while yy < ih {
+                        mut_row_map.push(yy)
+                        yy += 1u64
+                    }
+                }
+                let colors = table.len() / 3u64
+                let mut_src = 0u64
+                let mut_rowi = 0u64
+                while mut_rowi < mut_row_map.len() && mut_rowi < ih {
+                    let cy = top + mut_row_map[mut_rowi]
+                    let mut_x = 0u64
+                    while mut_x < iw && mut_src < indices.len() {
+                        let mut_cx = left + mut_x
+                        if mut_cx < cw && cy < ch {
+                            let idx = indices[mut_src].to_u64()
+                            let base = (cy * cw + mut_cx) * 4u64
+                            if mut_has_trans && idx == mut_trans {
+                                mut_rgba[base] = 0u8
+                                mut_rgba[base + 1u64] = 0u8
+                                mut_rgba[base + 2u64] = 0u8
+                                mut_rgba[base + 3u64] = 0u8
+                            } else if idx < colors {
+                                mut_rgba[base] = table[idx * 3u64]
+                                mut_rgba[base + 1u64] = table[idx * 3u64 + 1u64]
+                                mut_rgba[base + 2u64] = table[idx * 3u64 + 2u64]
+                                mut_rgba[base + 3u64] = 255u8
+                            }
+                        }
+                        mut_src += 1u64
+                        mut_x += 1u64
+                    }
+                    mut_rowi += 1u64
+                }
+            }
+            mut_pos = mut_p
+            continue
+        }
+        mut_pos += 1u64
+    }
+    if !mut_drawn { return .None }
+    .Some(Bitmap { w: cw, h: ch, rgba: mut_rgba })
+}

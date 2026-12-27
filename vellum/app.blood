@@ -2625,7 +2625,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                     if g.images[ei].status == 1u8 {
                                         v.image("pv_img_${pi}", ui.Size { w: g.images[ei].dw, h: g.images[ei].dh }, g.images[ei].id)
                                     } else {
-                                        v.text("pv_${pi}", std.text.join([preview_text(line), "  (BMP and PNG images are previewed; other formats are labels)"], ""), muted)
+                                        v.text("pv_${pi}", std.text.join([preview_text(line), "  (BMP, PNG and GIF images are previewed; other formats are labels)"], ""), muted)
                                     }
                                 }
                                 .None => v.text("pv_${pi}", preview_text(line), muted),

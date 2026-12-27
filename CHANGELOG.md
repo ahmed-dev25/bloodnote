@@ -83,6 +83,7 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
   - **Backlinks jump to the linking line**: `BacklinkView.offset` carries the source offset; clicking a backlink opens the source note and puts the caret on `[[link]]`.
   - **Local heading links**: `local_wiki_headings` collects `[[#Heading]]` / `[[#Heading|label]]`; the preview lists them under IN THIS NOTE and clicking jumps via `outline_offset` against the cached outline.
   - Size: `vellum.exe` 1.99 MB, installer 2.86 MB. Tests **198 / 198** on Windows and in Linux Docker.
+- **Eleventh follow-up wave (GIF decoder, pure Blood)**: new `gif.blood` decodes the first frame of GIF87a/89a images (logical screen, global/local color tables, LZW with clear/end/KwKwK, Graphic Control Extension transparency, sub-block chains, interlaced row order) into straight-alpha RGBA8 and is dispatched by `decode_image` by magic bytes; PNG/BMP/GIF now render in the preview, JPEG/WebP remain labels. Tests **200 / 200** (Windows + Docker).
 - **Editor model (`editor_doc.blood`)**: `EditorDoc` over `ui.SharedDocument` + `v.editor`, single-writer edits through `ui.Scene.edit_document`, read-only mirror for persistence, insert/replace/type/delete/set_text, undo/redo, selection helpers.
 - **Autosave model (`autosave.blood`)**: deterministic debounce state machine with property tests.
 - **Preview renderer (`preview.blood`)**: pure Markdown block reader + inline flattening (wikilinks, aliases, links, bold/strike/code) with tests and a `pkg/verify` property.
