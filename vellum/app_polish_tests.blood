@@ -453,3 +453,70 @@ test "open-search, help and close-palette transitions are pure state changes" {
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
     }
 }
+@tag("native") test "backlink click jumps to the linking line and local heading links resolve" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Source", "first line\nsecond line sees [[Target]]\nthird\n".clone())?
+        write_note("v", "Target", "# Top\nbody\n## Section\n[Jump](#Section)\nsee [[#Section]]\n".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let tix = index_of_key(g.app.notes.view_of(), "Target".clone()) ?? 0u64
+        let _ = ui.dispatch_with(mut w, mut g, .Select(tix), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        sync_turn(mut g, 1000u64)
+        // local in-note heading links are discovered and resolve against the cached outline
+        assert g.local_links.len() == 1u64 && g.local_links[0u64] == "Section"
+        assert outline_offset(g.outline_cache.view_of(), "Section") == .Some(11u64)
+        // backlinks carry the source link offset
+        g.app.split = true
+        g.link_idx = LinkIndex.build(g.app.docs.view_of()) ?? LinkIndex { edges: [], unresolved: 0u64 }
+        let backs = backlink_views(g.link_idx, g.app.docs.view_of(), "Target") ?? []
+        assert backs.len() == 1u64 && backs[0u64].key == "Source" && backs[0u64].offset == 28u64
+        let _ = ui.dispatch_with(mut w, mut g, .OpenBacklink("Source".clone(), backs[0u64].offset), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.app.selected_key() == "Source"
+        let caret = g.editor.selection().caret
+        assert caret == 28u64 && g.editor.text()[caret..caret + 8u64].clone() == "[[Target"
+        // a local heading offset jumps the caret within the current note
+        let _ = ui.dispatch_with(mut w, mut g, .SetCaretAt(13u64), pt_draw, |mut gg: Gui, move m: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move m, cmds) })
+        process_pending(mut w, mut g)
+        assert g.editor.selection().caret == 13u64
+    }
+}
+
+@tag("native") test "clicking a task checkbox inside the editor toggles the character in place" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        write_note("v", "Tasks", "- [ ] one\n- [x] two\n".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "data".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let r = ui.Scene.rect_of(w, body_field()) ?? ui.Rect.zero()
+        g.ed_rect = r
+        sync_turn(mut g, 1000u64)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        // caret stays at 0 (first row is active/raw); click the second (inactive) task checkbox
+        let ly = ED_PAD_Y + 1.0 * ED_LINE_H + 4.0
+        let click_col = 1.0 * g.ed_char_w
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + ED_PAD_X + click_col) * 16.0).to_i32(), b: ((r.y + ly) * 16.0).to_i32(), t_ns: 1u64 }
+        assert editor_pointer_event(mut w, mut g, down)
+        assert g.editor.text() == "- [ ] one\n- [ ] two\n"
+        assert g.editor.selection().caret == 0u64
+        // click the first (active/raw) row checkbox: col 3 is the state char
+        let click1 = 2.5 * g.ed_char_w
+        let down1 = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + ED_PAD_X + click1) * 16.0).to_i32(), b: ((r.y + ED_PAD_Y + 4.0) * 16.0).to_i32(), t_ns: 2u64 }
+        assert editor_pointer_event(mut w, mut g, down1)
+        assert g.editor.text() == "- [x] one\n- [ ] two\n"
+        sync_turn(mut g, 1100u64)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+    }
+}

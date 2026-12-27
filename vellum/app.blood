@@ -87,6 +87,7 @@ pub enum Msg {
     SaveCurrentSearch,
     RunSavedSearch(u64),
     DeleteSavedSearch(u64),
+    OpenBacklink(str, u64),
     Noop,
 }
 
@@ -206,6 +207,7 @@ pub struct Gui {
     pub md_links_dirty: bool = true
     pub last_md_links_ms: u64 = 0u64
     pub last_preview_ms: u64 = 0u64
+    pub local_links: Vec<str> = []
     pub ed_rows: Vec<EdRow> = []
     pub ed_rows_rev: u64 = 9223372036854775808u64
     pub ed_rows_cols: u64 = 0u64
@@ -363,6 +365,31 @@ pub fn editor_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostE
         let mods = ui.engine.mac_mods(e.mods)
         let sel = g.editor.selection()
         let caret_row = rows_row_for(g.ed_rows.view_of(), sel.caret)
+        // Clicking a task checkbox toggles it on disk-backed text right away.
+        let vis0 = if ly <= ED_PAD_Y { 0u64 } else { ((ly - ED_PAD_Y) / ED_LINE_H).to_u64() }
+        let ri0 = g.ed_scroll + vis0
+        if ri0 < g.ed_rows.len() {
+            let row0 = g.ed_rows[ri0]
+            if !row0.cont {
+                let raw0 = row_slice(g.editor.text(), row0)
+                match task_checkbox(raw0) {
+                    .Some(info) => {
+                        let active0 = ri0 == caret_row
+                        let click_col = if lx <= ED_PAD_X { 0u64 } else { ((lx - ED_PAD_X) / g.ed_char_w + 0.5).to_u64() }
+                        let in_box = if active0 { click_col <= info.0 } else { click_col <= 3u64 }
+                        if in_box {
+                            let at = row0.start + info.0
+                            let nc = if info.1 { " " } else { "x" }
+                            let _ = EditorDoc.replace(mut w, mut g.editor, at, at + 1u64, nc.clone())
+                            let _ = EditorDoc.set_selection(mut g.editor, sel.anchor, sel.caret)
+                            g.ed_last_click_ns = 0u64
+                            return true
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
         let off = hit_offset(g.ed_rows.view_of(), g.editor.text(), caret_row, lx, ly, g.ed_scroll, g.ed_char_w, ED_LINE_H, ED_PAD_X, ED_PAD_Y)
         let now = std.sys.Clock.now()
         let near = std.f32.abs(off.to_f32() - g.ed_last_click_off.to_f32()) < 4.0
@@ -755,6 +782,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
                 s.saved_searches = remove_saved_search(s.saved_searches.view_of(), nm)
             }
         }
+        .OpenBacklink(_, _) => {}
         .Noop => {}
         .Select(i) => switch_note(mut s, i)
         .NextNote => {
@@ -1032,6 +1060,7 @@ pub fn sync_turn(mut g: Gui, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     if !g.preview_ready || (g.preview_rev != rev_now && now >= g.last_preview_ms + 120u64) {
         g.preview = render_markdown(cur.clone(), 400u64)
         g.outline_cache = outline(cur.clone())
+        g.local_links = local_wiki_headings(cur.clone())
         g.md_links_dirty = true
         g.preview_rev = rev_now
         g.preview_ready = true
@@ -1351,6 +1380,7 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     let template_key: Option<str> = if msg is .InsertTemplate(k) { .Some(k.clone()) } else { .None }
     let drive_target: Option<str> = if msg is .PickerDrive(p) { .Some(p.clone()) } else { .None }
     let open_link: Option<(str, str)> = if msg is .OpenLink(k, h) { .Some((k.clone(), h.clone())) } else { .None }
+    let open_backlink: Option<(str, u64)> = if msg is .OpenBacklink(k, o) { .Some((k.clone(), o)) } else { .None }
     let is_find_next = msg == .FindNext
     let is_find_toggle = msg == .ToggleFind
     let find_changed = msg is .FindChanged(_)
@@ -1416,6 +1446,24 @@ pub fn gui_on(mut g: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
                     g.refocus = true
                 }
                 .None => g.app.status = "link target not found",
+            }
+        }
+        return cmds
+    }
+    if open_backlink is .Some(pair) {
+        let key = pair.0.clone()
+        let off = pair.1
+        if !key.is_empty() {
+            if g.editor.text() != g.app.saved_text { let _ = save_buffer(mut g) }
+            match index_of_key(g.app.notes.view_of(), key.clone()) {
+                .Some(ix) => {
+                    apply(mut g.app, .Select(ix))
+                    ensure_selected_loaded(mut g)
+                    take_jump(mut g)
+                    g.pending.push(.SetCaret(off))
+                    g.refocus = true
+                }
+                .None => g.app.status = "backlink source not found",
             }
         }
         return cmds
@@ -2610,6 +2658,18 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                             oi += 1u64
                         }
                     }
+                    if g.local_links.len() > 0u64 {
+                        v.text("local_label", "IN THIS NOTE", muted)
+                        let li = 0u64
+                        while li < g.local_links.len() && li < 8u64 {
+                            let hname = g.local_links[li].clone()
+                            match outline_offset(g.outline_cache.view_of(), hname.clone()) {
+                                .Some(off) => v.button("loc_${li}", std.text.join(["→ #", hname], ""), .SetCaretAt(off)),
+                                .None => {}
+                            }
+                            li += 1u64
+                        }
+                    }
                 })
             }
             if s.split {
@@ -2626,7 +2686,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                             } else {
                                 std.text.join([backs[i].title.clone(), " — ", backs[i].context.clone()], "")
                             }
-                            v.button("back_${i}", blabel, .Select(index_of_key(s.notes.view_of(), backs[i].key.clone()) ?? 0u64))
+                            v.button("back_${i}", blabel, .OpenBacklink(backs[i].key.clone(), backs[i].offset))
                             i += 1u64
                         }
                     }

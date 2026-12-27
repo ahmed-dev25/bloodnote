@@ -77,6 +77,12 @@ All notable changes to Vellum. Format follows [Keep a Changelog](https://keepach
   - Raw host pointer events (`EV_DOWN`/`EV_MOVE`/`EV_UP`/`EV_SCROLL` with 1/16 pt coordinates) drive click-to-caret, drag-select (with auto-scroll), double-click word selection, Shift+click extend and wheel scrolling; the editor container is focusable and keeps raw key/IME routing. Host monospace cell width is calibrated via `HostTextProbe.measure`.
   - Preview/outline rebuilds are debounced 120 ms while typing; palette hit cache only computes while the palette is open. Typing frame on a 20,000-line note including a full `sync_turn`: 21–23 ms (previously 48–57 ms without `sync_turn`); full frame 9.1–9.3 ms, palette 8.8 ms.
   - Size: `vellum.exe` 1.98 MB (+0.03 MB), installer 2.85 MB (+0.01 MB). Tests **195 / 195** on Windows and in Linux Docker.
+- **Tenth follow-up wave (editor/links polish, pure Blood)**:
+  - **Autosave debounce** default 35 ms (was 600 ms); typed pauses flush promptly with the existing atomic write + recovery cleanup.
+  - **In-editor task checkboxes**: clicking the checkbox region of a task row (active raw or inactive live-preview row) toggles `- [ ]` / `- [x]` in place while preserving the caret.
+  - **Backlinks jump to the linking line**: `BacklinkView.offset` carries the source offset; clicking a backlink opens the source note and puts the caret on `[[link]]`.
+  - **Local heading links**: `local_wiki_headings` collects `[[#Heading]]` / `[[#Heading|label]]`; the preview lists them under IN THIS NOTE and clicking jumps via `outline_offset` against the cached outline.
+  - Size: `vellum.exe` 1.99 MB, installer 2.86 MB. Tests **198 / 198** on Windows and in Linux Docker.
 - **Editor model (`editor_doc.blood`)**: `EditorDoc` over `ui.SharedDocument` + `v.editor`, single-writer edits through `ui.Scene.edit_document`, read-only mirror for persistence, insert/replace/type/delete/set_text, undo/redo, selection helpers.
 - **Autosave model (`autosave.blood`)**: deterministic debounce state machine with property tests.
 - **Preview renderer (`preview.blood`)**: pure Markdown block reader + inline flattening (wikilinks, aliases, links, bold/strike/code) with tests and a `pkg/verify` property.

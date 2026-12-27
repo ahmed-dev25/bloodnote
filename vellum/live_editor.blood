@@ -389,3 +389,10 @@ pub fn canvas_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui
     c.tri_solid(a, b, d, ink, 0u32)
     c.tri_solid(a, d, e, ink, 0u32)
 }
+// (raw byte offset of the checkbox state char, is_done) for a task line.
+pub fn task_checkbox(raw: str) -> Option<(u64, bool)> {
+    let k = line_kind(raw)
+    if k != 6u8 && k != 7u8 { return .None }
+    let s = leading_ws(raw)
+    .Some((s + 3u64, k == 7u8))
+}

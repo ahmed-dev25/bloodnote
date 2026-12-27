@@ -68,6 +68,9 @@ pub fn main() -> u8 {
         s0.split = true
         let .Some(g0) = vellum.Gui.open(s0) else { return 2u8 }
         let g = g0
+        // The bench types continuously (1 ms apart); keep the debounce long so the timing
+        // measures frames, not repeated 2 MB disk saves.
+        g.autosave.debounce_ms = 600u64
         // steady-state frame: draw the full sidebar row set (not the first-frame cap)
         g.first_frame_us = 1u64
         let w = ui.Scene.open_in<vellum.Msg>(1u64, 256u64, 1100.0, 720.0)

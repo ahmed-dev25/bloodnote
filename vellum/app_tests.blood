@@ -110,13 +110,13 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         // no save before the debounce elapses
         sync_turn(mut g, 1000u64)
         assert g.app.dirty && g.app.body == "hello edited\n"
-        assert g.autosave.dirty && g.autosave.due_at == 1600u64
+        assert g.autosave.dirty && g.autosave.due_at == 1035u64
         assert read_note("v", "Welcome")? == "hello\n"
         // syncing again without new edits does not push the deadline
-        sync_turn(mut g, 1300u64)
-        assert g.autosave.due_at == 1600u64
+        sync_turn(mut g, 1030u64)
+        assert g.autosave.due_at == 1035u64
         // at the deadline the buffer is written atomically and dirty clears
-        sync_turn(mut g, 1600u64)
+        sync_turn(mut g, 1035u64)
         assert !g.app.dirty && g.app.status == "saved"
         assert read_note("v", "Welcome")? == "hello edited\n"
         assert g.app.saved_text == "hello edited\n"

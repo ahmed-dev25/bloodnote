@@ -9,7 +9,7 @@ namespace vellum
 pub struct Autosave {
     pub dirty: bool = false
     pub due_at: u64 = 0u64
-    pub debounce_ms: u64 = 600u64
+    pub debounce_ms: u64 = 35u64
     pub saves: u64 = 0u64,
 }
 

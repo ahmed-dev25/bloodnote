@@ -77,6 +77,7 @@ pub struct BacklinkView {
     pub key: str,
     pub title: str,
     pub context: str,
+    pub offset: u64,
 }
 
 // Notes linking to `key`, each with the trimmed source line of its first link.
@@ -93,7 +94,7 @@ pub fn backlink_views(idx: LinkIndex, docs: [NoteDoc], key: str) -> Vec<Backlink
             let ctx = line_at(text.clone(), edges[i].start)
             let fm = Frontmatter.parse(text)
             let title = derived_title(Frontmatter.title(fm), src.clone())?
-            out.push(BacklinkView { key: src.clone(), title: title, context: ctx })
+            out.push(BacklinkView { key: src.clone(), title: title, context: ctx, offset: edges[i].start })
         }
         i += 1u64
     }

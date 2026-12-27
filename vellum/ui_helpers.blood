@@ -493,3 +493,40 @@ pub fn shown_tasks(cache: [TaskItem], tab: u8, today: str, filter: str, group: b
     let filtered = task_filter_items(tabbed.view_of(), filter)
     if group { group_tasks_by_file(filtered.view_of()) } else { sort_tasks_due(filtered.view_of()) }
 }
+// Headings referenced by local wikilinks `[[#Heading]]` / `[[#Heading|label]]`
+// in one note, in encounter order, deduplicated.
+pub fn local_wiki_headings(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let pos = 0u64
+    while pos < src.len() {
+        let open = try { src.find_from("[[#", pos)? } catch { e => src.len() }
+        if open >= src.len() { break }
+        let close = try { src.find_from("]]", open + 3u64)? } catch { e => src.len() }
+        if close >= src.len() { break }
+        let inner = src[open + 3u64..close].clone()
+        let bar = try { inner.find("|")? } catch { e => inner.len() }
+        let h = inner[0u64..bar].trim().clone()
+        if !h.is_empty() && !out.contains(h.clone()) { out.push(h.clone()) }
+        pos = close + 2u64
+    }
+    out
+}
+
+// Byte offset of the outline heading matching `heading` (case-insensitive,
+// ignoring a leading '#' and any nested '#sub').
+pub fn outline_offset(ol: [OutlineItem], heading: str) -> Option<u64> {
+    let raw = heading.trim().clone()
+    if raw.is_empty() { return .None }
+    let h = raw.clone()
+    while h.starts_with("#") && h.len() > 0u64 { h = h[1u64..h.len()].clone() }
+    let hash = try { h.find("#")? } catch { e => h.len() }
+    let clean = h[0u64..hash].trim().clone()
+    if clean.is_empty() { return .None }
+    let want = ascii_lower(clean.clone()) ?? ""
+    let i = 0u64
+    while i < ol.len() {
+        if (ascii_lower(ol[i].text.clone()) ?? "") == want { return .Some(ol[i].offset) }
+        i += 1u64
+    }
+    .None
+}

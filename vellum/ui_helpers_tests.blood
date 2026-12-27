@@ -235,3 +235,16 @@ test "task filters (#tag, @note, text) and grouping by file" {
     let by_due = shown_tasks(tasks.view_of(), 0u8, "2026-12-26", "", false)
     assert by_due[0u64].key == "Work" && by_due[0u64].line == 3u64
 }
+test "local_wiki_headings and outline_offset resolve in-note heading links" {
+    let src = "See [[#First]], [[#Second|S2]] and [[#First]] plus [[Other#X]] and [[#Third Section]]"
+    let hs = local_wiki_headings(src)
+    assert hs.len() == 3u64 && hs[0u64] == "First" && hs[1u64] == "Second" && hs[2u64] == "Third Section"
+    assert local_wiki_headings("no links here").len() == 0u64
+    assert local_wiki_headings("[[#unclosed").len() == 0u64
+    let ol = outline("# First\nbody\n## Second\ntext\n### Third Section")
+    assert outline_offset(ol.view_of(), "First") == .Some(0u64)
+    assert outline_offset(ol.view_of(), "#second") == .Some(13u64)
+    assert outline_offset(ol.view_of(), "third section") == .Some(28u64)
+    assert outline_offset(ol.view_of(), "Missing") == .None
+    assert outline_offset(ol.view_of(), "") == .None
+}

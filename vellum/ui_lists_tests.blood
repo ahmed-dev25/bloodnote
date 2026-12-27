@@ -39,6 +39,7 @@ test "backlink_views attaches the source line context and outgoing_keys lists ta
     assert back[0u64].key == "Projects/Kickoff"
     assert back[0u64].title == "Kickoff"
     assert back[0u64].context == "Plan the launch. See [[Welcome]] and [[Reading|book list]]."
+    assert back[0u64].offset == 21u64
     let out_w = outgoing_keys(idx, "Welcome")
     assert out_w.len() == 1u64 && out_w[0u64] == "Projects/Kickoff"
     let out_k = outgoing_keys(idx, "Projects/Kickoff")
