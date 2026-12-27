@@ -218,7 +218,8 @@ pub struct Gui {
     pub ed_drag: bool = false
     pub ed_drag_anchor: u64 = 0u64
     pub ed_last_click_ns: u64 = 0u64
-    pub ed_last_click_off: u64 = 0u64,
+    pub ed_last_click_off: u64 = 0u64
+    pub sidebar_drag: bool = false,
 }
 
 // One decoded preview image (BMP): uploaded texture id and display size in points.
@@ -320,6 +321,39 @@ pub fn refocus_target(g: Gui) -> ui.Id {
     body_field()
 }
 
+pub fn sidebar_border_id() -> ui.Id {
+    ui.key("root").child("main").child("sidebar_scroll")
+}
+
+// Dragging the sidebar's right edge resizes it (clamped 160..420, persisted).
+pub fn sidebar_pointer_event(mut w: ui.Scene<Msg>, mut g: Gui, e: ui.engine.HostEvent) -> bool needs { std.sys.Fs } {
+    if e.kind != ui.engine.EV_DOWN && e.kind != ui.engine.EV_MOVE && e.kind != ui.engine.EV_UP { return false }
+    if !g.app.sidebar { g.sidebar_drag = false; return false }
+    let r = ui.Scene.rect_of(w, sidebar_border_id()) ?? ui.Rect.zero()
+    if !(r.w > 1.0 && r.h > 1.0) { return false }
+    let x = e.a.to_f32() / 16.0
+    let y = e.b.to_f32() / 16.0
+    if e.kind == ui.engine.EV_DOWN {
+        let near = std.f32.abs(x - (r.x + r.w)) <= 5.0 && y >= r.y && y <= r.y + r.h
+        if near {
+            g.sidebar_drag = true
+            return true
+        }
+        return false
+    }
+    if e.kind == ui.engine.EV_MOVE {
+        if !g.sidebar_drag { return false }
+        let nw = clamp_sidebar_w(if x > r.x { (x - r.x).to_u64() } else { 160u64 })
+        g.app.sidebar_w = nw
+        return true
+    }
+    if g.sidebar_drag {
+        g.sidebar_drag = false
+        save_settings(g.data_dir.clone(), g.app.clone())
+        return true
+    }
+    false
+}
 // ---- custom virtualized live-preview editor geometry ----------------------
 
 pub fn ed_wrap_cols(g: Gui) -> u64 {
@@ -2809,6 +2843,7 @@ pub fn main() -> u8 {
                 let e = into[pe]
                 if e.kind == 0u32 { break }
                 let _ = editor_pointer_event(mut w, mut g, e)
+                let _ = sidebar_pointer_event(mut w, mut g, e)
                 pe += 1u64
             }
             // Palette keyboard navigation: Up/Down move the hit selection, Enter

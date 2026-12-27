@@ -79,10 +79,11 @@ test "daily_key builds folder paths safely" {
 }
 
 @tag("native") test "create vault scaffolds starter notes and unique_note_key avoids collisions" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
         assert create_vault("newvault")
         let keys = scan_markdown("newvault")?
         assert keys.contains("Inbox") && keys.contains("Welcome") && keys.contains("Templates/Note")
+        assert keys.contains(std.text.join(["Daily/", today_string()], ""))
         // never overwrites existing content
         write_note("newvault", "Inbox", "my own inbox")?
         assert create_vault("newvault")

@@ -520,3 +520,40 @@ test "open-search, help and close-palette transitions are pure state changes" {
         let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
     }
 }
+@tag("native") test "dragging the sidebar edge resizes it within clamps" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        write_note("v", "Note", "hello".clone())?
+        let s = load_state("v".clone())
+        let .Some(g0) = Gui.open(s) else { assert false; return }
+        let g = g0
+        g.data_dir = "".clone()
+        let w = ui.Scene.open_in<Msg>(1u64, 64u64, 1100.0, 720.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+        let r = ui.Scene.rect_of(w, sidebar_border_id()) ?? ui.Rect.zero()
+        assert r.w > 100.0
+        let edge = r.x + r.w
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: (edge * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 1u64 }
+        assert sidebar_pointer_event(mut w, mut g, down)
+        assert g.sidebar_drag
+        let mv = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: ((r.x + 320.0) * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 2u64 }
+        assert sidebar_pointer_event(mut w, mut g, mv)
+        assert g.app.sidebar_w == 320u64
+        // clamps to 420 max and 160 min
+        let mv2 = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: ((r.x + 900.0) * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 3u64 }
+        assert sidebar_pointer_event(mut w, mut g, mv2)
+        assert g.app.sidebar_w == 420u64
+        let mv3 = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: ((r.x + 20.0) * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 4u64 }
+        assert sidebar_pointer_event(mut w, mut g, mv3)
+        assert g.app.sidebar_w == 160u64
+        let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0u32, a: ((r.x + 20.0) * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 5u64 }
+        assert sidebar_pointer_event(mut w, mut g, up)
+        assert !g.sidebar_drag
+        // a press far from the border does not start a drag
+        let far = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((r.x + 30.0) * 16.0).to_i32(), b: ((r.y + 60.0) * 16.0).to_i32(), t_ns: 6u64 }
+        assert !sidebar_pointer_event(mut w, mut g, far)
+        sync_turn(mut g, 1000u64)
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, pt_draw)
+    }
+}

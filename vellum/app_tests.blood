@@ -238,7 +238,7 @@ test "toggles flip sidebar, split, palette, preview, picker and theme independen
         let _ = ui.dispatch_with(mut w, mut g, .NewVaultHere, gui_draw_fn, |mut gg: Gui, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { gui_on(mut gg, move msg, cmds) })
         process_pending(mut w, mut g)
         assert g.app.vault_root == "fresh/vault"
-        assert g.app.notes.len() == 3u64
+        assert g.app.notes.len() == 4u64
         assert g.app.status == "vault created"
     }
 }
