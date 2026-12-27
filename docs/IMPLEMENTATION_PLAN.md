@@ -1,4 +1,4 @@
-# Implementation Plan — Vellum 1.0
+# Implementation Plan — Bloodnote 1.0
 
 Follow milestones in order. **Every milestone ends with `blood check && blood test && blood lint` green** before moving on. Do not start the UI before the vault/index invariants hold; do not publish benchmarks before measuring them on real Windows hardware.
 
@@ -17,12 +17,12 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 2. Verify: `blood --version`, `blood guide`, `blood guide ui`, `blood guide packages`.
 3. `git init` in `vellum/`; copy `.gitignore`.
 4. Create `workspace.blood` (`toolchain: "0.0.23"`) and validate `package.blood` via `blood pkg add` for each dependency + `blood pkg lock` (fill exact `caps`, `grants`, `allow_ffi`, `allow_callbacks` from the command output — do not guess).
-5. Minimal `vellum.main`: `ui.app.run("Vellum", 1100, 720, State {}, draw, on)` rendering a text label using `.Dark`; build to `vellum.exe`.
-6. Add `scripts/check_seal.ps1` stub and `scripts/build.ps1` (`blood check`, `blood test`, `blood lint`, `blood build ... -o vellum.exe`).
+5. Minimal `vellum.main`: `ui.app.run("Bloodnote", 1100, 720, State {}, draw, on)` rendering a text label using `.Dark`; build to `bloodnote.exe`.
+6. Add `scripts/check_seal.ps1` stub and `scripts/build.ps1` (`blood check`, `blood test`, `blood lint`, `blood build ... -o bloodnote.exe`).
 7. Run the binary on Windows; confirm a native window opens with no console flash.
    - **If Smart App Control stays on:** Windows will not run unsigned dev `.exe`s. Compile on Windows (`blood build` works), run the full native test suite on Linux in Docker (`scripts/test-docker.ps1`), and verify the GUI on a signed build or a non-SAC VM. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
 
-**Done when:** `vellum.exe` opens a native D3D12/DirectWrite window; all `package.blood` caps/grants resolved; toolchain pinned; M0 committed.
+**Done when:** `bloodnote.exe` opens a native D3D12/DirectWrite window; all `package.blood` caps/grants resolved; toolchain pinned; M0 committed.
 
 ---
 
@@ -31,12 +31,12 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 **Goal:** open/create any folder, track changes, save safely. No UI yet beyond a tree dump or TUI harness.
 
 1. `vault/` module:
-   - `VaultConfig` persistence in `%LOCALAPPDATA%\Vellum\state.json`.
+   - `VaultConfig` persistence in `%LOCALAPPDATA%\Bloodnote\state.json`.
    - `open_existing(path)` / `create_new(path)`: validate folder, skip `.obsidian/`, `.git/`, `node_modules/`.
    - Recursive scan with `walk`, producing `Vec<NoteRecord>` (path, mtime, size, title).
    - File watcher with `watch`, 35 ms debounce, event types `Created/Modified/Removed/Renamed`.
    - `read_note`, `write_atomic` (save via temp file + exclusive rename), `create_note`, `create_folder`, `rename_path`, `delete_path`.
-   - Crash recovery: keep last unsaved buffer snapshot in `%LOCALAPPDATA%\Vellum\recovery\`, clear on successful save.
+   - Crash recovery: keep last unsaved buffer snapshot in `%LOCALAPPDATA%\Bloodnote\recovery\`, clear on successful save.
 2. Tests:
    - `TempDir` / `MemFs` tests for every CRUD operation and ignored path.
    - `pkg/verify` property test for **atomic save invariant** (interrupt at any write step → old or new bytes only).
@@ -51,7 +51,7 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 **Goal:** the data brain that makes the app feel instant.
 
 1. `index/` module:
-   - `bsqlite` FTS5 table keyed by normalized vault-relative path; incremental upsert/delete on M1 events; full rebuild command (`vellum.com reindex`).
+   - `bsqlite` FTS5 table keyed by normalized vault-relative path; incremental upsert/delete on M1 events; full rebuild command (`bloodnote.com reindex`).
    - `search(query)` returning `SearchHit` with snippet + byte offset; `tag:#foo`, quoted phrases; filename prioritization.
 2. `md/` module:
    - Install `blood-wikilink v0.1.0` (`caps: []`), build `LinkIndex` from `parse_links` byte offsets.
@@ -116,13 +116,13 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 
 **Goal:** agent-native, private, mechanically verifiable.
 
-1. `vellum.com` (console subsystem, same binary as `vellum.exe`, `hema` pattern):
+1. `bloodnote.com` (console subsystem, same binary as `bloodnote.exe`, `hema` pattern):
    `vaults`, `files`, `search`, `read`, `edit` (hash/line-anchored single edit), `backlinks`, `daily`, `reindex`, `import` (stub for v1.1).
 2. `vellum mcp` stdio MCP server: `vault_list`, `search`, `get`, `append`, `add_task`, `backlinks`. Off by default; explicit vault path argument.
-3. Capability seal: no `.Net` in `package.blood` or any `Dep.caps`/`grants`; `scripts/check_seal.ps1` scans compiled `vellum.com` for network symbols and fails CI on any hit.
+3. Capability seal: no `.Net` in `package.blood` or any `Dep.caps`/`grants`; `scripts/check_seal.ps1` scans compiled `bloodnote.com` for network symbols and fails CI on any hit.
 4. `AGENTS.md` + `skills/vellum/SKILL.md`.
 
-**Done when:** `vellum.com` + `vellum mcp` work headlessly; seal check passes; an agent can search and add a note with zero network capability in the binary.
+**Done when:** `bloodnote.com` + `vellum mcp` work headlessly; seal check passes; an agent can search and add a note with zero network capability in the binary.
 
 ---
 
@@ -130,13 +130,13 @@ Working cadence with coding agents: read `AGENTS.md`, run `blood guide <topic>` 
 
 **Goal:** installable by a normal person; provably faster with published data.
 
-1. NSIS per-user installer (`%LOCALAPPDATA%\Programs\Vellum`, no admin), PATH entry, Start Menu shortcut, "Open folder with Vellum" context menu.
-2. **Code signing (required before public release):** apply to **SignPath Foundation (free for open-source)** once the repo is public; sign `vellum.exe`, `vellum.com` and `Vellum-<version>-setup.exe` from GitHub Actions, verify with `signtool verify /pa /v`, publish `SHA256SUMS.txt`. No paid certificate is required. Unsigned builds are labelled dev-only. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
-3. `docs/BENCHMARKS.md` harness: generate a reproducible 10,000-note vault + 5 MB/60,000-line note; measure Vellum, Obsidian, `solomd`, and `Lokus` on the **same Windows PC**, 3 medians, raw JSON saved.
+1. NSIS per-user installer (`%LOCALAPPDATA%\Programs\Bloodnote`, no admin), PATH entry, Start Menu shortcut, "Open folder with Bloodnote" context menu.
+2. **Code signing (required before public release):** apply to **SignPath Foundation (free for open-source)** once the repo is public; sign `bloodnote.exe`, `bloodnote.com` and `Bloodnote-<version>-setup.exe` from GitHub Actions, verify with `signtool verify /pa /v`, publish `SHA256SUMS.txt`. No paid certificate is required. Unsigned builds are labelled dev-only. See [`DISTRIBUTION.md`](DISTRIBUTION.md).
+3. `docs/BENCHMARKS.md` harness: generate a reproducible 10,000-note vault + 5 MB/60,000-line note; measure Bloodnote, Obsidian, `solomd`, and `Lokus` on the **same Windows PC**, 3 medians, raw JSON saved.
 4. Publish the table **including every loss** and methodology caveats (like `hema` and `Napkin Canvas` did).
 5. README, 30-second demo video, `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md`.
 
-**Done when:** fresh Windows user profile installs Vellum without admin and opens an existing Obsidian vault; benchmark table is real, reproducible and honest.
+**Done when:** fresh Windows user profile installs Bloodnote without admin and opens an existing Obsidian vault; benchmark table is real, reproducible and honest.
 
 ---
 

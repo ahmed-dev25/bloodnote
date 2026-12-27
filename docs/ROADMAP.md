@@ -1,4 +1,4 @@
-# Roadmap — Vellum
+# Roadmap — Bloodnote
 
 Scope philosophy: **ship a real daily driver in 1.0, then earn the right to add complexity.** Each phase ships independently with its own benchmarks and no regressions to the locked v1 feature set.
 
@@ -19,10 +19,10 @@ Goal: remove the remaining friction for someone moving from Obsidian or another 
 | Feature | Notes |
 |---|---|
 | **Graph view** | Native GPU force-directed graph over `LinkIndex`; Obsidian's signature feature, cheap with our own `v.canvas` + D3D12 |
-| **Importer CLI** | `vellum.com import notion|evernote|apple-notes DIR` — reads standard exports, writes plain Markdown + attachments; no cloud credentials |
+| **Importer CLI** | `bloodnote.com import notion|evernote|apple-notes DIR` — reads standard exports, writes plain Markdown + attachments; no cloud credentials |
 | **WYSIWYG table editing** | Add row/column, cell navigation |
 | **Templates** | Insert template file with `{{date}}` / `{{title}}` substitution |
-| **Saved searches / named views** | Store queries in `%LOCALAPPDATA%\Vellum\views.json` |
+| **Saved searches / named views** | Store queries in `%LOCALAPPDATA%\Bloodnote\views.json` |
 | **Task views polish** | Group by file, sort by due date, filter by tag |
 
 **Exit criteria:** graph view renders a 2,000-note vault at 60 fps; importer converts a real Notion export with attachments intact; no v1 benchmark regresses.

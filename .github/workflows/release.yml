@@ -79,8 +79,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist\sign-inner | Out-Null
-          Copy-Item dist\vellum.exe dist\sign-inner\vellum.exe
-          Copy-Item dist\vellum.com dist\sign-inner\vellum.com
+          Copy-Item dist\bloodnote.exe dist\sign-inner\bloodnote.exe
+          Copy-Item dist\bloodnote.com dist\sign-inner\bloodnote.com
 
       - name: Upload inner binaries
         if: steps.sign_cfg.outputs.enabled == 'true'
@@ -106,16 +106,16 @@ jobs:
         if: steps.sign_cfg.outputs.enabled == 'true'
         shell: pwsh
         run: |
-          Copy-Item signed-inner\vellum.exe dist\vellum.exe -Force
-          Copy-Item signed-inner\vellum.com dist\vellum.com -Force
+          Copy-Item signed-inner\bloodnote.exe dist\bloodnote.exe -Force
+          Copy-Item signed-inner\bloodnote.com dist\bloodnote.com -Force
           if (-not (Get-Command signtool.exe -ErrorAction SilentlyContinue)) {
             $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
               Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
             $dir = Split-Path $st.FullName
             "$dir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
-          signtool verify /pa /v dist\vellum.exe
-          signtool verify /pa /v dist\vellum.com
+          signtool verify /pa /v dist\bloodnote.exe
+          signtool verify /pa /v dist\bloodnote.com
 
       # ---------- Package ----------
       - name: Package (NSIS installer + SHA256SUMS, unsigned inner binaries)
@@ -133,7 +133,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist\sign-setup | Out-Null
-          Copy-Item "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe" "dist\sign-setup\Vellum-${{ steps.ver.outputs.version }}-setup.exe"
+          Copy-Item "dist\Bloodnote-${{ steps.ver.outputs.version }}-setup.exe" "dist\sign-setup\Bloodnote-${{ steps.ver.outputs.version }}-setup.exe"
 
       - name: Upload installer for SignPath
         if: steps.sign_cfg.outputs.enabled == 'true'
@@ -159,14 +159,14 @@ jobs:
         if: steps.sign_cfg.outputs.enabled == 'true'
         shell: pwsh
         run: |
-          Copy-Item "signed-setup\Vellum-${{ steps.ver.outputs.version }}-setup.exe" "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe" -Force
-          signtool verify /pa /v "dist\Vellum-${{ steps.ver.outputs.version }}-setup.exe"
+          Copy-Item "signed-setup\Bloodnote-${{ steps.ver.outputs.version }}-setup.exe" "dist\Bloodnote-${{ steps.ver.outputs.version }}-setup.exe" -Force
+          signtool verify /pa /v "dist\Bloodnote-${{ steps.ver.outputs.version }}-setup.exe"
 
       - name: Write SHA256SUMS.txt
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
-          $files = @("dist\vellum.exe", "dist\vellum.com", "dist\Vellum-$v-setup.exe")
+          $files = @("dist\bloodnote.exe", "dist\bloodnote.com", "dist\Bloodnote-$v-setup.exe")
           $lines = foreach ($f in $files) {
             if (Test-Path $f) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $f -Leaf)" }
           }
@@ -182,12 +182,12 @@ jobs:
           $v = "${{ steps.ver.outputs.version }}"
           $signed = "${{ steps.sign_cfg.outputs.enabled }}" -eq "true"
           $notes = if ($signed) {
-            "Vellum $v - Authenticode-signed via SignPath Foundation (verify with certutil -hashfile / signtool verify /pa /v)."
+            "Bloodnote $v - Authenticode-signed via SignPath Foundation (verify with certutil -hashfile / signtool verify /pa /v)."
           } else {
             "UNSIGNED DEVELOPMENT BUILD - built from ${{ github.sha }} by GitHub Actions. Not code-signed yet (SignPath Foundation application pending). Smart Screen / Smart App Control may block it; see docs/DISTRIBUTION.md."
           }
-          $args = @("release", "create", "v$v", "dist\vellum.exe", "dist\vellum.com", "dist\SHA256SUMS.txt", "--title", "Vellum $v", "--notes", $notes)
-          if (Test-Path "dist\Vellum-$v-setup.exe") { $args += "dist\Vellum-$v-setup.exe" }
+          $args = @("release", "create", "v$v", "dist\bloodnote.exe", "dist\bloodnote.com", "dist\SHA256SUMS.txt", "--title", "Bloodnote $v", "--notes", $notes)
+          if (Test-Path "dist\Bloodnote-$v-setup.exe") { $args += "dist\Bloodnote-$v-setup.exe" }
           if (-not $signed) { $args += "--prerelease" }
           & gh @args
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

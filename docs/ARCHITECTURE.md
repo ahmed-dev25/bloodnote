@@ -1,4 +1,4 @@
-# Architecture — Vellum
+# Architecture — Bloodnote
 
 All code is **pure Blood**, compiled with pinned `0.0.23`, targeting `x86_64-pc-windows-msvc`.
 
@@ -6,7 +6,7 @@ All code is **pure Blood**, compiled with pinned `0.0.23`, targeting `x86_64-pc-
 
 ```text
 ┌─────────────────────────────────────────────────────────────────┐
-│  vellum.exe (GUI)  /  vellum.com (headless CLI + stdio MCP)     │
+│  bloodnote.exe (GUI)  /  bloodnote.com (headless CLI + stdio MCP)     │
 ├─────────────────────────────────────────────────────────────────┤
 │  app/       AppState, Msg, ui.app.run, panes, commands, themes  │
 │  ui/        views (sidebar, editor view, backlinks, palette)    │
@@ -44,7 +44,7 @@ All paths are relative to `VaultRoot` using `/` separators; on-disk bytes are ne
 
 ```text
 VaultRoot        = absolute path chosen by user (never modified except user files)
-VaultConfig      = { path, name, daily_folder, created_at }        # %LOCALAPPDATA%\Vellum\state.json
+VaultConfig      = { path, name, daily_folder, created_at }        # %LOCALAPPDATA%\Bloodnote\state.json
 NoteRecord       = { path, mtime_ns, size, title, frontmatter, headings: [(u64,str)], links: [WikiLink], tasks: [TaskRecord] }
 LinkIndex        = resolved_target (normalized path) -> [(source_path, start: u64, end: u64, is_embed: bool)]
 TaskRecord       = { path, line, text, done: bool, due: Option<Date>, completed: Option<Date> }
@@ -63,7 +63,7 @@ Blood `caps` in `package.blood` / `Dep` bounds what host services code can even 
 | `md`, `index` parsing, `wikilink`, `tasks` | `[]` (pure — no host access) |
 | `vault`, `index` (SQLite) | `.Fs`, `.Db` |
 | GUI app | `.Fs`, `.Stdio`, `.Env`, `.Clock`, `.Scheduler`, `.Db` — **never `.Net`** |
-| `vellum.com` CLI + `vellum mcp` | `.Fs`, `.Stdio`, `.Env`, `.Clock`, `.Db` — **never `.Net`, never `.Process`** |
+| `bloodnote.com` CLI + `vellum mcp` | `.Fs`, `.Stdio`, `.Env`, `.Clock`, `.Db` — **never `.Net`, never `.Process`** |
 
 `scripts/check_seal.ps1` verifies the compiled CLI/MCP binary contains no network symbols and that `package.blood` grants no `.Net`. This makes the claim *"your agent can use your notes; nothing leaves your PC"* mechanically checkable rather than a promise.
 
@@ -109,9 +109,9 @@ Package {
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
     windows: Windows {
-        product: "Vellum"
+        product: "Bloodnote"
         description: "Local-first Obsidian-compatible notes"
-        company: "Vellum"
+        company: "Bloodnote"
         copyright: "MIT"
     }
 }

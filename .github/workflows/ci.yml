@@ -36,10 +36,10 @@ jobs:
         with:
           name: vellum-windows
           path: |
-            dist/vellum.exe
-            dist/vellum.com
+            dist/bloodnote.exe
+            dist/bloodnote.com
             dist/SHA256SUMS.txt
-            dist/Vellum-*-setup.exe
+            dist/Bloodnote-*-setup.exe
           if-no-files-found: error
 
   linux-docker:

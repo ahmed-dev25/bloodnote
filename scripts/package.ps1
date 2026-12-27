@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Build Vellum (GUI + CLI), optionally sign with signtool, build the NSIS
+    Build Bloodnote (GUI + CLI), optionally sign with signtool, build the NSIS
     per-user installer and write dist\SHA256SUMS.txt.
 .DESCRIPTION
     No paid certificate is needed or assumed. Signing is optional and only runs
@@ -35,8 +35,8 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "build failed" }
 }
 
-$exe = Join-Path $dist "vellum.exe"
-$cli = Join-Path $dist "vellum.com"
+$exe = Join-Path $dist "bloodnote.exe"
+$cli = Join-Path $dist "bloodnote.com"
 foreach ($f in @($exe, $cli)) {
     if (-not (Test-Path $f)) { throw "missing build output: $f (run scripts\build.ps1 first)" }
 }
@@ -64,7 +64,7 @@ $st = ""
 if ($CertThumbprint) {
     $st = Find-SignTool
     if (-not $st) { throw "signtool.exe not found; pass -SignTool <path> or remove -CertThumbprint" }
-    Write-Host "==> signtool sign vellum.exe, vellum.com" -ForegroundColor Cyan
+    Write-Host "==> signtool sign bloodnote.exe, bloodnote.com" -ForegroundColor Cyan
     Invoke-Sign $exe $st
     Invoke-Sign $cli $st
     $signing = $true
@@ -82,16 +82,16 @@ else {
     elseif (Test-Path "$env:ProgramFiles\NSIS\makensis.exe") { $nsis = "$env:ProgramFiles\NSIS\makensis.exe" }
 }
 
-$installer = Join-Path $dist "Vellum-$Version-setup.exe"
+$installer = Join-Path $dist "Bloodnote-$Version-setup.exe"
 if ($nsis) {
     # Keep the NSIS script and the manifest version in lockstep for this build.
-    $nsisScript = Join-Path $root "packaging\vellum.nsi"
+    $nsisScript = Join-Path $root "packaging\bloodnote.nsi"
     $nsisText = Get-Content $nsisScript -Raw
     $nsisText = $nsisText -replace '!define APP_VERSION "[^"]*"', "!define APP_VERSION `"$Version`""
     Set-Content $nsisScript $nsisText -NoNewline
-    Write-Host "==> makensis packaging\vellum.nsi" -ForegroundColor Cyan
+    Write-Host "==> makensis packaging\bloodnote.nsi" -ForegroundColor Cyan
     Push-Location (Join-Path $root "packaging")
-    try { & $nsis /V2 "vellum.nsi"; if ($LASTEXITCODE -ne 0) { throw "makensis failed" } }
+    try { & $nsis /V2 "bloodnote.nsi"; if ($LASTEXITCODE -ne 0) { throw "makensis failed" } }
     finally { Pop-Location }
     if (-not (Test-Path $installer)) { throw "installer not produced: $installer" }
     if ($signing) {
@@ -117,7 +117,7 @@ Set-Content -Path $sums -Value ($lines -join "`n") -Encoding ascii
 
 Write-Host ""
 Write-Host "Artifacts:" -ForegroundColor Green
-Get-ChildItem $dist -File | Where-Object { $_.Name -match '^(vellum\.(exe|com)|Vellum-.*-setup\.exe)$' } |
+Get-ChildItem $dist -File | Where-Object { $_.Name -match '^(bloodnote\.(exe|com)|Bloodnote-.*-setup\.exe)$' } |
     ForEach-Object { "  {0,-32} {1,10:N0} bytes" -f $_.Name, $_.Length }
 if (Test-Path $installer) { "  installer: $(Split-Path $installer -Leaf)" } else { "  installer: skipped (unsigned portable binaries only)" }
 "  checksums: $sums"

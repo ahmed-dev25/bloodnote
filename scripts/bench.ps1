@@ -7,7 +7,7 @@
       * vault-10k    - 10,000 Markdown notes in 100 folders, with frontmatter,
                        wikilinks, tasks and tags (plus one 60,000-line note)
       * long-note    - a single 5 MB / 60,000-line Markdown note
-    Then times the shipped headless CLI (dist\vellum.com) on the same machine,
+    Then times the shipped headless CLI (dist\bloodnote.com) on the same machine,
     Runs times per command (median reported; process startup + file scan are
     included in every number, because each CLI call is a fresh process).
     Raw results are written to bench\results\<date>-<machine>.json.
@@ -29,7 +29,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-if (-not $Cli) { $Cli = Join-Path $root "dist\vellum.com" }
+if (-not $Cli) { $Cli = Join-Path $root "dist\bloodnote.com" }
 if (-not (Test-Path $Cli)) { throw "CLI not found at $Cli - run scripts\build.ps1 first" }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $cal = [char]::ConvertFromUtf32(0x1F4C5)
@@ -151,7 +151,7 @@ $record = [ordered]@{
     blood = "0.0.23"
     machine = [ordered]@{ cpu = "$cpu"; logical_processors = [Environment]::ProcessorCount; ram_gb = $ramGb; os = "$os" }
     fixtures = [ordered]@{ vault_notes = $vaultFiles; vault_bytes = $vaultBytes; long_note_lines = $longLines; long_note_bytes = (Get-Item $longFile).Length }
-    methodology = "Each sample is a fresh dist\vellum.com process invocation (includes OS process start, stdout pipe, vault scan/index). Median of $Runs runs after one warm-up run not counted. Only Vellum is measured here; comparators (Obsidian, solomd, Lokus) are measured manually with the same fixtures - see docs/BENCHMARKS.md."
+    methodology = "Each sample is a fresh dist\bloodnote.com process invocation (includes OS process start, stdout pipe, vault scan/index). Median of $Runs runs after one warm-up run not counted. Only Vellum is measured here; comparators (Obsidian, solomd, Lokus) are measured manually with the same fixtures - see docs/BENCHMARKS.md."
     results = $results
 }
 

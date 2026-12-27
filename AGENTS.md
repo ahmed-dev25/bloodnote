@@ -1,4 +1,4 @@
-# AGENTS.md — Vellum
+# AGENTS.md — Bloodnote
 
 Rules for any coding agent working in this repository. Read `docs/SCOPE.md`, `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PLAN.md` before writing code.
 
@@ -19,7 +19,7 @@ blood guide testing     # test blocks, TempDir, MemFs, verify
 blood check
 blood test
 blood lint
-blood build vellum.main -o vellum.exe
+blood build vellum.main -o bloodnote.exe
 ```
 
 - Verify exact signatures with `blood guide` and `blood show` before writing code; never guess a Blood API.

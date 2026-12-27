@@ -916,7 +916,7 @@ pub fn apply(mut s: AppState, move msg: Msg) {
 
 pub fn local_dir() -> str needs { std.sys.Env } {
     match std.sys.Env.var("LOCALAPPDATA") {
-        .Some(base) => std.text.join([base.clone(), "\\Vellum\\"], ""),
+        .Some(base) => std.text.join([base.clone(), "\\Bloodnote\\"], ""),
         .None => "",
     }
 }
@@ -2318,7 +2318,7 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
 
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
-            v.text("brand", "Vellum", heading)
+            v.text("brand", "Bloodnote", heading)
             v.text("vault", if s.vault_name.is_empty() { "no vault" } else { s.vault_name.clone() }, muted)
             v.button("nav_back", "← Back", .NavBack)
             v.button("nav_fwd", "Forward →", .NavForward)
@@ -2846,7 +2846,7 @@ pub fn main() -> u8 {
         w.prefer(.Instant)
         let theme = if g.app.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
         let t_prewin = std.sys.Clock.now()
-        let sh = ui.Window.open(1100.0, 720.0, "Vellum", theme, ui.SurfaceMode.Standard {})
+        let sh = ui.Window.open(1100.0, 720.0, "Bloodnote", theme, ui.SurfaceMode.Standard {})
         let t_window = std.sys.Clock.now()
         if !sh.is_open() { return 2u8 }
         defer sh.close()
@@ -3045,9 +3045,9 @@ pub fn main() -> u8 {
         g.app.last_note = g.app.selected_key()
         g.app.last_caret = g.editor.selection().caret
         save_settings(g.data_dir.clone(), g.app.clone())
-        // Optional in-app timing report (VELLUM_STATS=1): cold start to first
+        // Optional in-app timing report (BLOODNOTE_STATS=1): cold start to first
         // presented frame and average step+present time of presented frames.
-        match std.sys.Env.var("VELLUM_STATS") {
+        match std.sys.Env.var("BLOODNOTE_STATS") {
             .Some(_) => {
                 let avg_us = if g.frame_count == 0u64 { 0u64 } else { g.step_ns_total / 1000u64 / g.frame_count }
                 let report = std.text.join(["load_us\t", std.text.show((t_loaded - t_entry) / 1000u64), "\nprewin_us\t", std.text.show((t_prewin - t_loaded) / 1000u64), "\nwindow_us\t", std.text.show((t_window - t_prewin) / 1000u64), "\nfirst_frame_us\t", std.text.show(g.first_frame_us), "\nframes\t", std.text.show(g.frame_count), "\navg_step_us\t", std.text.show(avg_us), "\n"], "")

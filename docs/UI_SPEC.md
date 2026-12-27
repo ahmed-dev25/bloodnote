@@ -1,4 +1,4 @@
-# UI Spec — Vellum 1.0
+# UI Spec — Bloodnote 1.0
 
 Goal: **clean, calm, unmistakably fast.** Obsidian's workflow, native Windows speed, no Chromium chrome. Think a well-typeset paper notebook with a quiet dark mode — not a dashboard.
 
@@ -6,7 +6,7 @@ Goal: **clean, calm, unmistakably fast.** Obsidian's workflow, native Windows sp
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  Vellum   [vault ▾]          [Search…            ]        [⌘P]   ─ □ ×   │  title/command bar
+│  Bloodnote   [vault ▾]          [Search…            ]        [⌘P]   ─ □ ×   │  title/command bar
 ├──────────────┬───────────────────────────────────────────┬───────────────┤
 │  VAULT       │                                           │  BACKLINKS    │
 │  ─────────   │                                           │  ──────────   │

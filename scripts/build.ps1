@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Check, test, lint and (when the C toolchain is available) build Vellum.
+    Check, test, lint and (when the C toolchain is available) build Bloodnote.
 .EXAMPLE
     pwsh -File scripts/build.ps1
     pwsh -File scripts/build.ps1 -VmTests     # test without Clang / Windows SDK
@@ -10,7 +10,7 @@ param(
     [switch]$VmTests,
     [switch]$SkipLint,
     [switch]$StrictLint,
-    [string]$Output = "dist\vellum.exe"
+    [string]$Output = "dist\bloodnote.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,7 +58,7 @@ if (-not $VmTests -and $hasClang) {
     New-Item -ItemType Directory -Force -Path (Split-Path $outPath) | Out-Null
     & $blood build vellum.main -o $outPath
     if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
-    $cliPath = Join-Path $root "dist\vellum.com"
+    $cliPath = Join-Path $root "dist\bloodnote.com"
     & $blood build vellum.cli.main -o $cliPath
     if ($LASTEXITCODE -ne 0) { throw "blood build CLI failed" }
     Write-Host "==> seal check" -ForegroundColor Cyan

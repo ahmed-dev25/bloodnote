@@ -1,10 +1,10 @@
-# Locked v1 Scope — Vellum 1.0
+# Locked v1 Scope — Bloodnote 1.0
 
 **Status: LOCKED.** Changes to this list require an explicit decision and an update to this file.
 
 ## Product principle
 
-A normal person should be able to **point Vellum at their existing Obsidian vault folder** (or create a new folder anywhere) and have a complete, fast, clean daily note-taking experience **without exporting, importing, converting, or creating an account**.
+A normal person should be able to **point Bloodnote at their existing Obsidian vault folder** (or create a new folder anywhere) and have a complete, fast, clean daily note-taking experience **without exporting, importing, converting, or creating an account**.
 
 - Plain `.md` files on disk are the only source of truth.
 - No proprietary database for note content (a local SQLite FTS/cache index is allowed and rebuildable from files).
@@ -19,8 +19,8 @@ A normal person should be able to **point Vellum at their existing Obsidian vaul
 |---|---|---|
 | F1.1 | Open any existing local folder as a vault | Selecting a folder with 10,000 `.md` files indexes it without modifying any file; Obsidian vault opens as-is |
 | F1.2 | Create a new vault in any chosen location | Creates folder + `Inbox.md`, today's daily note, `Templates/`; no required cloud service |
-| F1.3 | Multiple vaults + recent list | Switch vaults from a picker; recent vaults persisted in `%LOCALAPPDATA%\Vellum\state.json` |
-| F1.4 | Live external change handling | File add / modify / rename / delete / move from outside Vellum reflected in tree, index, and open editor within ~100 ms |
+| F1.3 | Multiple vaults + recent list | Switch vaults from a picker; recent vaults persisted in `%LOCALAPPDATA%\Bloodnote\state.json` |
+| F1.4 | Live external change handling | File add / modify / rename / delete / move from outside Bloodnote reflected in tree, index, and open editor within ~100 ms |
 | F1.5 | Ignored paths | `.obsidian/`, `.git/`, `node_modules/`, and OS junk skipped by scanner |
 
 ## F2 — File CRUD (must have)
@@ -74,14 +74,14 @@ Supported in v1:
 
 ## F8 — Headless CLI and local agent access (must have)
 
-- `vellum.com` (console subsystem, same native binary as the GUI): `vaults`, `files`, `search`, `read`, `edit`, `backlinks`, `daily`.
+- `bloodnote.com` (console subsystem, same native binary as the GUI): `vaults`, `files`, `search`, `read`, `edit`, `backlinks`, `daily`.
 - `vellum mcp` stdio MCP server: `vault_list`, `search`, `get`, `append`, `add_task`, `backlinks`.
 - Compiled **without `.Net` capability**; `check_seal.ps1` verifies zero network symbols in the shipped CLI/MCP binary.
 - Ships `AGENTS.md` + `skills/vellum/SKILL.md` for coding agents.
 
 ## F9 — Packaging (must have)
 
-- MIT license, per-user NSIS installer (`%LOCALAPPDATA%\Programs\Vellum`), no admin rights, PATH entry, "Open folder with Vellum" context menu.
+- MIT license, per-user NSIS installer (`%LOCALAPPDATA%\Programs\Bloodnote`), no admin rights, PATH entry, "Open folder with Bloodnote" context menu.
 - No account, no telemetry, no update phone-home in v1.
 - Published benchmark table against Obsidian on the same Windows machine, including losses.
 
@@ -102,7 +102,7 @@ These are **not** in 1.0. Do not let scope creep delay release:
 | LaTeX math, Mermaid diagrams, PDF/audio/video embeds | v2.0 |
 | Built-in sync, E2EE, mobile apps, real-time collaboration | v3.0+ (Blood crypto/TLS currently unaudited) |
 
-**Sync answer for v1 users:** put the vault folder in OneDrive, Dropbox, Syncthing, or iCloud. Vellum's live external-change handling makes folder-sync work without building a sync server.
+**Sync answer for v1 users:** put the vault folder in OneDrive, Dropbox, Syncthing, or iCloud. Bloodnote's live external-change handling makes folder-sync work without building a sync server.
 
 ---
 

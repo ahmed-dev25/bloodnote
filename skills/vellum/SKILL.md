@@ -1,8 +1,8 @@
-# Vellum skill (for coding agents)
+# Bloodnote skill (for coding agents)
 
-Vellum is a local-first, Obsidian-compatible Markdown notes app for Windows written in pure Blood.
-Its vault is a plain folder of `.md` files; Vellum never rewrites `.obsidian/`, `.git/` or unknown
-metadata folders. Agents can work with a Vellum vault headlessly through `vellum.com` (CLI) or the
+Bloodnote is a local-first, Obsidian-compatible Markdown notes app for Windows written in pure Blood.
+Its vault is a plain folder of `.md` files; Bloodnote never rewrites `.obsidian/`, `.git/` or unknown
+metadata folders. Agents can work with a Bloodnote vault headlessly through `bloodnote.com` (CLI) or the
 sealed stdio MCP server — both have **no network capability** (no `.Net`, verified by
 `scripts/check_seal.ps1`).
 
@@ -12,25 +12,25 @@ sealed stdio MCP server — both have **no network capability** (no `.Net`, veri
 - You need backlinks, tasks (`- [ ]` / `- [x]`, Obsidian Tasks dates `📅`/`✅`/`??`/`?`), or a daily note `Daily/YYYY-MM-DD.md`.
 - You want to rename/move a note without leaving dangling `[[wikilinks]]`.
 
-## CLI (`vellum.com`)
+## CLI (`bloodnote.com`)
 
 ```text
-vellum.com vaults   [data-dir]                                list recent vaults (state.json + recent.txt)
-vellum.com files    <vault>                                   list note keys (vault-relative, no .md)
-vellum.com read     <vault> <key>                             print a note
-vellum.com append   <vault> <key> <text...>                   append a line (creates the note)
-vellum.com edit     <vault> <key> <line> <expect|-> <text...> replace 1-based line if it contains <expect>
-vellum.com rename   <vault> <old key> <new key>               rename/move + rewrite [[links]] in all notes
-vellum.com delete   <vault> <key>                             delete a note
-vellum.com mkdir    <vault> <folder>                          create a folder (parents included)
-vellum.com rmdir    <vault> <folder>                          delete a folder tree (notes and attachments)
-vellum.com rename-folder <vault> <old folder> <new folder>    rename/move a folder + rewrite [[links]] inside
-vellum.com search   <vault> <query...>                        FTS5 search; supports tag:#foo and "quoted phrases"
-vellum.com backlinks <vault> <key>                            notes linking to <key>
-vellum.com tasks    <vault> [today YYYY-MM-DD]                open tasks, optionally due on/before today
-vellum.com daily    <vault> <YYYY-MM-DD>                      create/open Daily/<date>.md and print its key
-vellum.com index    <vault>                                   rebuild the search index, print notes indexed
-vellum.com mcp      <vault>                                   stdio MCP server (JSON-RPC) for this vault
+bloodnote.com vaults   [data-dir]                                list recent vaults (state.json + recent.txt)
+bloodnote.com files    <vault>                                   list note keys (vault-relative, no .md)
+bloodnote.com read     <vault> <key>                             print a note
+bloodnote.com append   <vault> <key> <text...>                   append a line (creates the note)
+bloodnote.com edit     <vault> <key> <line> <expect|-> <text...> replace 1-based line if it contains <expect>
+bloodnote.com rename   <vault> <old key> <new key>               rename/move + rewrite [[links]] in all notes
+bloodnote.com delete   <vault> <key>                             delete a note
+bloodnote.com mkdir    <vault> <folder>                          create a folder (parents included)
+bloodnote.com rmdir    <vault> <folder>                          delete a folder tree (notes and attachments)
+bloodnote.com rename-folder <vault> <old folder> <new folder>    rename/move a folder + rewrite [[links]] inside
+bloodnote.com search   <vault> <query...>                        FTS5 search; supports tag:#foo and "quoted phrases"
+bloodnote.com backlinks <vault> <key>                            notes linking to <key>
+bloodnote.com tasks    <vault> [today YYYY-MM-DD]                open tasks, optionally due on/before today
+bloodnote.com daily    <vault> <YYYY-MM-DD>                      create/open Daily/<date>.md and print its key
+bloodnote.com index    <vault>                                   rebuild the search index, print notes indexed
+bloodnote.com mcp      <vault>                                   stdio MCP server (JSON-RPC) for this vault
 ```
 
 Notes:
@@ -44,7 +44,7 @@ Notes:
 
 ## MCP server
 
-Run `vellum.com mcp <vault>` and speak JSON-RPC 2.0 over stdin/stdout (`initialize`, `tools/list`,
+Run `bloodnote.com mcp <vault>` and speak JSON-RPC 2.0 over stdin/stdout (`initialize`, `tools/list`,
 `tools/call`). Tools: `vault_list`, `search`, `get`, `append`, `add_task`, `backlinks`, `list_tasks`,
 `daily_note`, `rename_note`, `delete_note`, `create_folder`, `rename_folder`, `delete_folder`.
 `rename_note` accepts a folder path in `new_key` (move) and rewrites wikilinks; folder names inside
