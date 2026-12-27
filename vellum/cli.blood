@@ -63,21 +63,29 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
     vellum.init_schema()?
     let keys = vellum.scan_markdown(root.clone())?
     let meta = vellum.load_meta()?
+    let meta_map = std.Map.new<str, str>()
+    let key_set = std.Map.new<str, bool>()
+    let m = 0u64
+    while m < meta.len() {
+        meta_map.insert(meta[m].key.clone(), meta[m].sig.clone())
+        m += 1u64
+    }
     let sigs: Vec<str> = []
     let changed: Vec<u64> = []
     let i = 0u64
     while i < keys.len() {
+        key_set.insert(keys[i].clone(), true)
         let sig = file_sig(root.clone(), keys[i].clone())
         sigs.push(sig.clone())
-        let old = vellum.meta_sig_of(meta.view_of(), keys[i].clone())
+        let old = meta_map.get(keys[i].clone()) ?? ""
         if sig.is_empty() || old != sig { changed.push(i) }
         i += 1u64
     }
     let stale: Vec<str> = []
-    let m = 0u64
-    while m < meta.len() {
-        if !keys.contains(meta[m].key) { stale.push(meta[m].key.clone()) }
-        m += 1u64
+    let m2 = 0u64
+    while m2 < meta.len() {
+        if !key_set.contains(meta[m2].key.clone()) { stale.push(meta[m2].key.clone()) }
+        m2 += 1u64
     }
     let root2 = root.clone()
     sql.tx(|mut t: sql.Tx| -> u64 {
