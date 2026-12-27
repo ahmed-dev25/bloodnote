@@ -2752,7 +2752,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let root = if args.len() > 0u64 { args[0].clone() } else { "examples/demo-vault" }
         let data_dir = local_dir()
+        let t_entry = std.sys.Clock.now()
         let mut_state = load_state_fast(root)
+        let t_loaded = std.sys.Clock.now()
         match load_recovery(data_dir.clone()) {
             .Some(rec) => {
                 mut_state.recovery_key = rec.0
@@ -2787,7 +2789,9 @@ pub fn main() -> u8 {
         let w = ui.Scene.open_in<Msg>(1u64, 256u64, 1100.0, 720.0)
         w.prefer(.Instant)
         let theme = if g.app.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        let t_prewin = std.sys.Clock.now()
         let sh = ui.Window.open(1100.0, 720.0, "Vellum", theme, ui.SurfaceMode.Standard {})
+        let t_window = std.sys.Clock.now()
         if !sh.is_open() { return 2u8 }
         defer sh.close()
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -2980,7 +2984,7 @@ pub fn main() -> u8 {
         match std.sys.Env.var("VELLUM_STATS") {
             .Some(_) => {
                 let avg_us = if g.frame_count == 0u64 { 0u64 } else { g.step_ns_total / 1000u64 / g.frame_count }
-                let report = std.text.join(["first_frame_us\t", std.text.show(g.first_frame_us), "\nframes\t", std.text.show(g.frame_count), "\navg_step_us\t", std.text.show(avg_us), "\n"], "")
+                let report = std.text.join(["load_us\t", std.text.show((t_loaded - t_entry) / 1000u64), "\nprewin_us\t", std.text.show((t_prewin - t_loaded) / 1000u64), "\nwindow_us\t", std.text.show((t_window - t_prewin) / 1000u64), "\nfirst_frame_us\t", std.text.show(g.first_frame_us), "\nframes\t", std.text.show(g.frame_count), "\navg_step_us\t", std.text.show(avg_us), "\n"], "")
                 write_local_atomic(join_dir(g.data_dir.clone(), "stats.txt"), report)
             }
             .None => {}
