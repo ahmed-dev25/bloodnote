@@ -63,6 +63,7 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
     vellum.init_schema()?
     let keys = vellum.scan_markdown(root.clone())?
     let meta = vellum.load_meta()?
+    let fresh = meta.len() == 0u64 && vellum.count_notes()? == 0i64
     let meta_map = std.Map.new<str, str>()
     let key_set = std.Map.new<str, bool>()
     let m = 0u64
@@ -78,7 +79,7 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
         let sig = file_sig(root.clone(), keys[i].clone())
         sigs.push(sig.clone())
         let old = meta_map.get(keys[i].clone()) ?? ""
-        if sig.is_empty() || old != sig { changed.push(i) }
+        if fresh || sig.is_empty() || old != sig { changed.push(i) }
         i += 1u64
     }
     let stale: Vec<str> = []
@@ -95,7 +96,7 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
             while ci < changed.len() {
                 let ix = changed[ci]
                 let text = vellum.read_note(root2.clone(), keys[ix].clone())?
-                vellum.index_note(keys[ix].clone(), text)?
+                if fresh { vellum.insert_note(keys[ix].clone(), text)? } else { vellum.index_note(keys[ix].clone(), text)? }
                 vellum.set_meta(keys[ix].clone(), sigs[ix].clone())?
                 ci += 1u64
             }
@@ -109,6 +110,19 @@ pub fn sync_index(root: str) -> u64 needs { std.sys.Fs, sql.Db } fails { std.sys
         keys.len()
     })?
 }
+// Searches an already-built index without rescanning the vault (CLI fast path
+// when the on-disk index exists; `index` or the GUI watcher keeps it fresh).
+pub fn search_cached(query: str, limit: u64) -> CliResult needs { sql.Db } fails { sql.Error, std.Malformed } {
+    let hits = vellum.search(query, limit)?
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < hits.len() {
+        out.push(std.text.join([hits[i].key.clone(), "\t", hits[i].title.clone(), "\t", hits[i].snippet.clone(), "\n"], ""))
+        i += 1u64
+    }
+    cli_ok(std.text.join(out, ""))
+}
+
 pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs, sql.Db } fails { std.Malformed, std.sys.IoError, sql.Error } {
     if args.len() == 0u64 { return cli_err(usage()) }
     let cmd = args[0].clone()
@@ -331,6 +345,21 @@ pub fn main() -> u8 {
                     vellum.mcp.serve(args[1].clone())?
                 }
             } catch { e => 2u8 }
+        }
+        if args[0] == "search" && args.len() >= 3u64 && !db_path.is_empty() {
+            let q = rest_from(args, 2u64)
+            let cached: Option<CliResult> = try {
+                provide { std.sys.Clock.Live, sql.sqlite.Open(db_path.clone(), .{}) } {
+                    if vellum.count_notes()? > 0i64 { .Some(search_cached(q.clone(), 20u64)?) } else { .None }
+                }
+            } catch { e => .None }
+            match cached {
+                .Some(rr) => {
+                    emit(rr.output.clone())
+                    return rr.code
+                }
+                .None => {}
+            }
         }
         if !db_path.is_empty() {
             let args_file = args.clone()

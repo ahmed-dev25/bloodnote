@@ -115,6 +115,8 @@ namespace vellum
             // first sync indexes both notes
             assert vellum.cli.sync_index("v".clone())? == 2u64
             assert vellum.count_notes()? == 2i64
+            let cached = vellum.cli.search_cached("beta".clone(), 10u64)?
+            assert cached.code == 0u8 && cached.output.contains("Beta")
             assert vellum.search("first".clone(), 10u64)?.len() == 1u64
             // second sync with no changes skips both (meta signatures unchanged)
             assert vellum.cli.sync_index("v".clone())? == 2u64

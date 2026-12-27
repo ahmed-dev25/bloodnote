@@ -45,6 +45,7 @@ pwsh -File scripts/build.ps1               # check + test + lint (advisory) + bu
 
 ## Recent commits
 
+- `perf: fresh FTS build uses insert-only inside one transaction (10k cold build 201 s -> 8.4 s), CLI search fast path queries the existing index without re-scanning (repeat 10k search ~1.1 s; query itself still measured >10 ms target) (203 tests)`
 - `feat: FFI Win32 directory watcher (FindFirstChangeNotificationW, 100 ms poll + re-arm), UTF-16 encoder, inline bold/italic/strike/highlight/code spans, O(1) FTS meta lookups (203 tests; Linux Docker 203/203)`
 - `feat: persistent incremental FTS index (file-backed sql.sqlite.Open under %LOCALAPPDATA%\Vellum\index, mtime+len meta signatures, changed/stale delta sync; CLI search/index/mcp use it with in-memory fallback) (202 tests)`
 - `feat: create_vault today daily note (F1.2), drag-resizable sidebar edge (F7) (201 tests)`
