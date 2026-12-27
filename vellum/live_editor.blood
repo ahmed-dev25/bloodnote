@@ -396,3 +396,89 @@ pub fn task_checkbox(raw: str) -> Option<(u64, bool)> {
     let s = leading_ws(raw)
     .Some((s + 3u64, k == 7u8))
 }
+// Inline style spans (display character columns) for an inactive row:
+// 1 bold (** / __), 2 italic (* / _), 3 strikethrough (~~), 4 highlight (==),
+// 5 inline code (`). Markers themselves are not part of the display text.
+pub struct EdSpan {
+    pub start: u64,
+    pub len: u64,
+    pub kind: u8,
+}
+
+pub fn char_to_byte(text: str, col: u64) -> u64 {
+    let p = 0u64
+    let c = 0u64
+    while c < col && p < text.len() {
+        p = utf8_next(text, p, text.len())
+        c += 1u64
+    }
+    p
+}
+
+fn append_span(mut out: Vec<EdSpan>, disp: LiveDisp, raw: str, open: u64, close: u64, kind: u8, marker: u64) {
+    let cs = disp_col_for_raw(disp, open + marker)
+    let ce = disp_col_for_raw(disp, close)
+    if ce > cs { out.push(EdSpan { start: cs, len: ce - cs, kind: kind }) }
+}
+
+pub fn inline_spans(raw: str, disp: LiveDisp) -> Vec<EdSpan> {
+    let out: Vec<EdSpan> = []
+    let n = raw.len()
+    let p = 0u64
+    while p < n {
+        let c = raw.byte(p)
+        if c == 42u8 || c == 95u8 || c == 126u8 || c == 61u8 {
+            let double = p + 1u64 < n && raw.byte(p + 1u64) == c
+            if double {
+                let kind: u8 = if c == 126u8 { 3u8 } else if c == 61u8 { 4u8 } else { 1u8 }
+                let q = p + 2u64
+                let found = false
+                while q + 1u64 < n {
+                    if raw.byte(q) == c && raw.byte(q + 1u64) == c { found = true; break }
+                    q += 1u64
+                }
+                if found && q > p + 2u64 {
+                    append_span(mut out, disp, raw, p, q, kind, 2u64)
+                    p = q + 2u64
+                    continue
+                }
+                p += 2u64
+                continue
+            }
+            if c == 42u8 || c == 95u8 {
+                let q = p + 1u64
+                let found = false
+                while q < n {
+                    if raw.byte(q) == c && !(q + 1u64 < n && raw.byte(q + 1u64) == c) { found = true; break }
+                    q += 1u64
+                }
+                if found && q > p + 1u64 {
+                    append_span(mut out, disp, raw, p, q, 2u8, 1u64)
+                    p = q + 1u64
+                    continue
+                }
+            }
+            p += 1u64
+            continue
+        }
+        if c == 96u8 {
+            let q = try { raw.find_from("`", p + 1u64)? } catch { e => n }
+            if q < n && q > p + 1u64 {
+                append_span(mut out, disp, raw, p, q, 5u8, 1u64)
+                p = q + 1u64
+                continue
+            }
+        }
+        p += 1u64
+    }
+    out
+}
+
+pub fn span_kind_at(spans: [EdSpan], col: u64) -> u8 {
+    let i = 0u64
+    while i < spans.len() {
+        if col >= spans[i].start && col < spans[i].start + spans[i].len { return spans[i].kind }
+        i += 1u64
+    }
+    0u8
+}

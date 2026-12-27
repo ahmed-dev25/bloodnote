@@ -2296,6 +2296,10 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
     let ed_st_quote = v.style(ui.Style { font: mono, color: .Some(t.muted), skip_text_measure: true })
     let ed_st_code = v.style(ui.Style { font: mono, color: .Some(t.muted), bg: .Some(t.surface), skip_text_measure: true })
     let ed_st_done = v.style(ui.Style { font: mono, color: .Some(t.muted), skip_text_measure: true })
+    let ed_st_bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(t.text), skip_text_measure: true })
+    let ed_st_italic = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_LIGHT), color: .Some(accent), skip_text_measure: true })
+    let ed_st_strike = v.style(ui.Style { font: mono, color: .Some(t.muted), skip_text_measure: true })
+    let ed_st_hl = v.style(ui.Style { font: mono, color: .Some(t.text), bg: .Some(if s.dark { ui.Color.srgb(255u8, 213u8, 79u8, 0.22) } else { ui.Color.srgb(255u8, 213u8, 79u8, 0.45) }), skip_text_measure: true })
 
     v.col("root", ui.Box { h: .Fill, gap: 0.0, style: root }) { mut v =>
         v.row("bar", ui.Box { gap: 10.0, style: bar, align: .Center }) { mut v =>
@@ -2382,7 +2386,25 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                 let active = ri == caret_row
                                 let disp = row_display(text, row, active)
                                 let st = if active { ed_st_active } else if disp.kind == 1u8 { ed_st_h1 } else if disp.kind == 2u8 { ed_st_h2 } else if disp.kind == 3u8 { ed_st_h3 } else if disp.kind == 4u8 { ed_st_quote } else if disp.kind == 5u8 { ed_st_code } else if disp.kind == 7u8 { ed_st_done } else { ed_st_base }
-                                v.text_box("er_${ri}", disp.text, ui.Sizing.Fixed { pt: rect_w }, ui.Sizing.Fixed { pt: ED_LINE_H }, st)
+                                let spans = if active { [] } else { inline_spans(row_slice(text, row), disp) }
+                                if spans.len() == 0u64 {
+                                    v.text_box("er_${ri}", disp.text, ui.Sizing.Fixed { pt: rect_w }, ui.Sizing.Fixed { pt: ED_LINE_H }, st)
+                                } else {
+                                    let dlen = disp.map.len()
+                                    v.row("es_${ri}", ui.Box { w: ui.Sizing.Fixed { pt: rect_w }, h: ui.Sizing.Fixed { pt: ED_LINE_H }, gap: 0.0, align: .Center }) { mut v =>
+                                        let col = 0u64
+                                        while col < dlen {
+                                            let k = span_kind_at(spans.view_of(), col)
+                                            let end = col + 1u64
+                                            while end < dlen && span_kind_at(spans.view_of(), end) == k { end += 1u64 }
+                                            let b0 = char_to_byte(disp.text, col)
+                                            let b1 = char_to_byte(disp.text, end)
+                                            let sst = if k == 1u8 { ed_st_bold } else if k == 2u8 { ed_st_italic } else if k == 3u8 { ed_st_strike } else if k == 4u8 { ed_st_hl } else if k == 5u8 { ed_st_code } else { st }
+                                            v.text_box("es_${ri}_${col}", disp.text[b0..b1].clone(), ui.Sizing.Fixed { pt: (end - col).to_f32() * g.ed_char_w }, ui.Sizing.Fixed { pt: ED_LINE_H }, sst)
+                                            col = end
+                                        }
+                                    }
+                                }
                                 ri += 1u64
                             }
                         }
@@ -2401,6 +2423,25 @@ pub fn gui_draw(g: Gui, mut v: ui.View<Msg>) {
                                     }
                                     sr += 1u64
                                 }
+                            }
+                            let sri = start
+                            let slim2 = if start + 54u64 < end { start + 54u64 } else { end }
+                            while sri < slim2 {
+                                let row = rows[sri]
+                                if sri != caret_row {
+                                    let disp2 = row_display(text, row, false)
+                                    let spans2 = inline_spans(row_slice(text, row), disp2)
+                                    let si2 = 0u64
+                                    while si2 < spans2.len() {
+                                        if spans2[si2].kind == 3u8 {
+                                            let sx = spans2[si2].start.to_f32() * g.ed_char_w
+                                            let sw = spans2[si2].len.to_f32() * g.ed_char_w
+                                            canvas_rect(mut c, sx, (sri - start).to_f32() * ED_LINE_H + ED_LINE_H * 0.5, sw, 1.2, t.muted)
+                                        }
+                                        si2 += 1u64
+                                    }
+                                }
+                                sri += 1u64
                             }
                             if g.ed_focused && rows.len() > 0u64 {
                                 let (cx, cy) = caret_xy(rows.view_of(), text, caret, scroll, g.ed_char_w, ED_LINE_H, 0.0, 0.0)
